@@ -1,0 +1,31 @@
+# OS files
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+
+# Secrets & credentials — JANGAN commit
+.env
+.env.*
+*.key
+*.pem
+*.secret
+secrets/
+netra*.txt
+
+# Python (skrip bantu)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node (tool JS)
+node_modules/
+
+# Temp / cache
+*.tmp
+.cache/
