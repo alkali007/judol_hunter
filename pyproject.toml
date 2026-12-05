@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "judol-hunter"
+version = "0.1.0"
+description = "Hackathon 303 — evidence pipeline for documenting illegal gambling sites"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28",
+    "pydantic>=2.5",
+    "reportlab>=4.0",
+    "pypdf>=4.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]

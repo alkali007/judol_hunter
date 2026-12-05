@@ -1,0 +1,10 @@
+# Core (installed in this environment)
+httpx>=0.28
+pydantic>=2.5
+reportlab>=4.0
+pypdf>=4.0
+
+# Optional — needed for richer collectors / crawl
+# playwright>=1.40     # HAR capture, JS-heavy pages, screenshots
+# dnspython>=2.6       # DNS A/NS
+# python-whois>=0.9    # WHOIS / registrar

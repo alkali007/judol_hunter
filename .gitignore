@@ -17,14 +17,21 @@ desktop.ini
 secrets/
 netra*.txt
 
-# Python (skrip bantu)
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
 .venv/
 venv/
 
 # Node (tool JS)
 node_modules/
+
+# Raw crawled evidence (may contain PII / large) — keep local/private
+submissions/**/raw/
+*.har
 
 # Temp / cache
 *.tmp

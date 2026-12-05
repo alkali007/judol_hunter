@@ -33,6 +33,31 @@ PDF (maks 25 MB, wajib ada text layer). Kirim lewat halaman Submit di
 `imphnen.dev/hackaton-anti-judol`. Item `DEEP_*` (akses `.git`/`.env`/log)
 TIDAK diterima — hanya bukti dari halaman publik.
 
+## Menjalankan (lokal)
+
+```bash
+pip install -r requirements.txt
+python -m app selfcheck                         # sanity: contoh panitia lolos + skor 20
+python -m app run --seed <domain> --category judol
+python -m app validate --seed <domain>
+python -m app score --claims submissions/<domain>/claims.json
+```
+
+## Otomasi (GitHub Actions)
+
+Workflow: `.github/workflows/collect.yml`.
+
+- **push / pull_request** → hanya *lint + selfcheck* (tanpa secret).
+- **workflow_dispatch** (manual, dari tab Actions) → jalankan pipeline untuk
+  satu `seed` yang diisi saat trigger.
+- Set `NETRA_API_KEY` di **Settings → Secrets and variables → Actions**.
+  Jangan pernah commit key.
+
+> **Privasi:** di repo publik, **artifact workflow bisa diunduh siapa saja**.
+> Workflow hanya mengunggah deliverable (`claims.json`, `dossier.pdf`) dan
+> mewajibkan data sudah diredaksi. Halaman mentah ada di
+> `submissions/**/raw/` dan di-`.gitignore`.
+
 ## Catatan
 
 Jangan commit kredensial / API key. Lihat `.gitignore`.

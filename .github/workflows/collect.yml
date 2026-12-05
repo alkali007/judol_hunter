@@ -1,0 +1,131 @@
+name: judol-hunter
+
+# push/PR -> run lint + selfcheck only (no secrets needed).
+# workflow_dispatch -> additionally run the per-seed collection pipeline.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Seed domain (bare, e.g. abc-slot123.xyz)"
+        required: true
+        type: string
+      category:
+        description: "category_claim"
+        required: false
+        default: judol
+        type: choice
+        options: [judol, penipuan, ilegal_lain, tidak_yakin]
+      depth:
+        description: "Crawl depth"
+        required: false
+        default: "2"
+        type: string
+      max_pages:
+        description: "Max pages to crawl"
+        required: false
+        default: "50"
+        type: string
+      no_crawl:
+        description: "Skip crawling (--no-crawl)"
+        required: false
+        default: false
+        type: boolean
+
+# Never run two collections for the same ref at once.
+concurrency:
+  group: judol-hunter-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  checks:
+    name: Lint + selfcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Byte-compile
+        run: python -m compileall -q app
+
+      - name: Selfcheck (reference example: validate + score)
+        run: python -m app selfcheck
+
+  collect:
+    name: Collect for one seed
+    needs: checks
+    # Only run on manual dispatch with a seed. Skipped on push/PR.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.seed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run pipeline
+        # NETRA_API_KEY lives in repo Secrets — never commit it.
+        env:
+          NETRA_API_KEY: ${{ secrets.NETRA_API_KEY }}
+          SEED: ${{ github.event.inputs.seed }}
+          CATEGORY: ${{ github.event.inputs.category }}
+          DEPTH: ${{ github.event.inputs.depth }}
+          MAXPAGES: ${{ github.event.inputs.max_pages }}
+          NO_CRAWL: ${{ github.event.inputs.no_crawl }}
+        run: |
+          set -euo pipefail
+          args=(--seed "$SEED" --category "${CATEGORY:-judol}" --depth "${DEPTH:-2}" --max-pages "${MAXPAGES:-50}" --allow-empty)
+          if [ "${NO_CRAWL:-false}" = "true" ]; then args+=(--no-crawl); fi
+          python -m app run "${args[@]}"
+
+      - name: Summarise outputs
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "### Output files"
+            echo '```'
+            find submissions -type f \( -name claims.json -o -name dossier.pdf \) -print 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # NOTE: on a PUBLIC repo, workflow artifacts are publicly downloadable.
+      # Only commit/upload redacted deliverables (claims.json + dossier.pdf).
+      # Raw crawled pages stay under submissions/**/raw/ and are git-ignored.
+      - name: Upload submission artifacts (deliverables only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: submission-${{ github.run_id }}
+          path: |
+            submissions/**/claims.json
+            submissions/**/dossier.pdf
+          if-no-files-found: ignore
+          retention-days: 7
