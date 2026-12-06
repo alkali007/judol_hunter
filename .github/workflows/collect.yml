@@ -58,6 +58,10 @@ on:
         default: auto
         type: choice
         options: [auto, takedown]
+      artifact_run_id:
+        description: "task=takedown only: run id with the old artifact (empty = latest)"
+        required: false
+        type: string
 
 # Never run two collections for the same ref at once.
 concurrency:
@@ -66,6 +70,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   PYTHONUNBUFFERED: "1"
@@ -125,6 +130,31 @@ jobs:
         run: |
           google-chrome --version || google-chrome-stable --version || chromium --version || {
             echo "Google Chrome not found on runner"; exit 1; }
+
+      - name: Adopt old artifact (takedown mode)
+        if: github.event.inputs.task == 'takedown'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.inputs.artifact_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p _artifact submissions
+          if [ -n "${RUN_ID:-}" ]; then
+            gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D _artifact
+          else
+            gh run download -R "$GITHUB_REPOSITORY" -D _artifact || true
+          fi
+          # Find the workspace by its claims.json, then place it where the CLI
+          # expects it (submissions/<seed>/). upload/claims.json counts too.
+          ws="$(find _artifact -type f -name claims.json | head -1 | xargs -r dirname)"
+          if [ -z "${ws:-}" ]; then
+            echo "::error::no claims.json inside the artifact — pass artifact_run_id"; exit 1
+          fi
+          if [ "$(basename "$ws")" = "upload" ]; then ws="$(dirname "$ws")"; fi
+          rm -rf "submissions/$(basename "$ws")"
+          cp -r "$ws" "submissions/$(basename "$ws")"
+          echo "::notice::adopted $ws -> submissions/$(basename "$ws")"
+          find submissions -maxdepth 3 -type f | head -30
 
       - name: Run (browse URL / pipeline for seed / takedown kit)
         # NETRA_API_KEY lives in repo Secrets — never commit it.

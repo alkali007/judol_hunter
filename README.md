@@ -184,6 +184,10 @@ Workflow: `.github/workflows/collect.yml`.
   - atau isi `seed` → pipeline otomatis: capture homepage + deposit, jalankan
     semua collector, susun dossier + claims. Opsional isi `team` + `contact`.
     File siap upload ada di artifact: `upload/claims.json` + `upload/dossier.pdf`.
+  - `task: takedown` → runner mengunduh artifact lama (`artifact_run_id`, kosong =
+    run terakhir yang sukses), menaruhnya di `submissions/<seed>/`, lalu membangun
+    ulang kit abuse dari `upload/dossier.pdf` + `raw/` — tanpa crawl dan tanpa
+    menyentuh laptop.
 - `ubuntu-latest` sudah punya **Google Chrome**; Playwright memakainya via
   `channel="chrome"` (bukan Chromium bawaan).
 - Set `NETRA_API_KEY` di **Settings → Secrets and variables → Actions**.
