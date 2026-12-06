@@ -224,6 +224,14 @@ def run(
     shutil.copy2(workspace.dossier_path, upload / "dossier.pdf")
     print(f"      upload files: {upload}")
 
+    try:
+        from .report import build_packet
+
+        packet = build_packet(workspace, seed, contact=contact)
+        print(f"      actions packet: {packet}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"      (actions packet skipped: {exc})")
+
     print("[6/7] validating ...")
     issues = validate_submission(
         submission,

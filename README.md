@@ -41,6 +41,9 @@ python -m app selfcheck                         # sanity: contoh panitia lolos +
 python -m app run --seed <domain> --category judol
 python -m app run --seed <domain> --browser --team "Tim X" --contact you@example.com
 # -> submissions/<domain>/upload/claims.json + dossier.pdf  (siap upload)
+python -m app actions --seed <domain> --generate   # paket laporan abuse + daftar penerima
+python -m app actions --seed <domain> --add ACT_ADUAN --ref <nomor> --note "Komdigi"
+python -m app actions --seed <domain> --verify     # cek NXDOMAIN/5xx (ACT_NXDOMAIN/ACT_BLOCK)
 python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
 python -m app harvest --html page.html --har capture.har   # daftar domain operator kandidat
 python -m app validate --seed <domain>
@@ -71,6 +74,18 @@ Workflow: `.github/workflows/collect.yml`.
 > **Cloaking/geo:** redirect judol kadang hanya muncul untuk IP Indonesia.
 > Runner GitHub ber-IP US, jadi untuk kasus itu jalankan job pada
 > **self-hosted runner di VPS Indonesia** (mis. AWS `ap-southeast-3` Jakarta).
+
+## Laporan abuse (ACT_*)
+
+`run` otomatis membuat `submissions/<domain>/actions_packet.md` + `actions_recipients.json`
+(penerima: hosting/registrar via RDAP, Cloudflare, Komdigi, TrustPositif, + template).
+
+Alur singkat:
+1. Kirim aduan ke **Komdigi Aduan Konten** (paling relevan) → simpan nomor aduan.
+2. Kirim abuse ke **hosting/registrar** → simpan ticket number.
+3. Catat dengan `actions --add <ITEM_CODE> --ref <nomor>`.
+4. 2 jalur aktif = `ACT_MULTIRAIL`; situs down = `ACT_NXDOMAIN`; diblokir dari ID = `ACT_BLOCK`.
+   (Hanya milestone tindakan tertinggi yang dihitung.)
 
 ## Catatan
 

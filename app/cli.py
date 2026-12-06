@@ -70,6 +70,28 @@ def cmd_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_actions(args: argparse.Namespace) -> int:
+    from .report import add_action, build_packet, verify
+
+    settings = Settings.from_env()
+    workspace = Workspace(args.seed, settings.submissions_dir).ensure()
+
+    if args.add:
+        if not args.ref:
+            print("--add requires --ref <ticket/number>")
+            return 2
+        path = add_action(workspace, args.add, args.ref, args.note or "")
+        print(f"recorded {args.add} ref={args.ref} -> {path}")
+        return 0
+    if args.verify:
+        return verify(workspace, args.seed)
+
+    packet = build_packet(workspace, args.seed, contact=args.contact)
+    print(f"packet written: {packet}")
+    print(f"recipients   : {workspace.base / 'actions_recipients.json'}")
+    return 0
+
+
 def cmd_browse(args: argparse.Namespace) -> int:
     from .crawl.browser import capture
     from .crawl.harvest import format_summary, harvest_domains
@@ -240,6 +262,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="browser channel: 'chrome' (real Google Chrome, default) or 'chromium'",
     )
     browse.set_defaults(func=cmd_browse)
+
+    actions = sub.add_parser(
+        "actions",
+        help="generate an abuse-report packet / record real ticket refs",
+    )
+    actions.add_argument("--seed", required=True)
+    actions.add_argument(
+        "--generate", action="store_true", help="generate packet (default action)"
+    )
+    actions.add_argument("--add", help="record an action item_code, e.g. ACT_ADUAN")
+    actions.add_argument("--ref", help="reference/ticket number for --add")
+    actions.add_argument("--note", default="", help="note for --add")
+    actions.add_argument("--verify", action="store_true", help="check NXDOMAIN/5xx effect")
+    actions.add_argument("--contact", help="reporter contact for the template")
+    actions.set_defaults(func=cmd_actions)
 
     harvest = sub.add_parser(
         "harvest",
