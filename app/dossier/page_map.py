@@ -51,6 +51,7 @@ def assign(
     claims_json_text: str = "",
     method_lines: list[str] | None = None,
     closing_lines: list[str] | None = None,
+    screenshots: dict[str, list[dict]] | None = None,
 ) -> PageAssignment:
     # page 1: cover
     pages: list[DossierPage] = [
@@ -64,19 +65,28 @@ def assign(
     for ev in evidence:
         groups.setdefault(ev.page_key, []).append(ev)
 
-    order = [k for k in PAGE_ORDER if k in groups]
-    order += [k for k in groups if k not in PAGE_ORDER]
+    raw_keys = list(groups) + list((screenshots or {}).keys())
+    order = [k for k in PAGE_ORDER if k in raw_keys]
+    order += [k for k in dict.fromkeys(raw_keys) if k not in order]
 
     item_page: dict[str, int] = {}
     for key in order:
-        physical_page = len(pages) + 1  # 1-based
-        body: list[str] = []
-        for ev in groups[key]:
-            body.append(f"<b>{escape(ev.item_code)}</b> — {escape(ev.summary)}")
-            for k, v in ev.data.items():
-                body.append(f"{escape(str(k))}: {escape(str(v))}")
-            item_page.setdefault(ev.item_code, physical_page)
-        pages.append(DossierPage(SECTIONS.get(key, key), body=body))
+        evidence_rows = groups.get(key, [])
+        if evidence_rows:
+            physical_page = len(pages) + 1  # 1-based
+            body: list[str] = []
+            for ev in evidence_rows:
+                body.append(f"<b>{escape(ev.item_code)}</b> — {escape(ev.summary)}")
+                for k, v in ev.data.items():
+                    body.append(f"{escape(str(k))}: {escape(str(v))}")
+                item_page.setdefault(ev.item_code, physical_page)
+            pages.append(DossierPage(SECTIONS.get(key, key), body=body))
+        # screenshot pages go right after their section (judge reads ±1 page)
+        for shot in (screenshots or {}).get(key, []):
+            if shot.get("path"):
+                pages.append(
+                    DossierPage(shot.get("title") or "Screenshot", images=[shot])
+                )
 
     if claims_json_text:
         pages[claims_index].body = [

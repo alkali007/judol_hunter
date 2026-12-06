@@ -158,6 +158,7 @@ jobs:
               \( -name claims.json -o -name dossier.pdf -o -name browser.json \
                  -o -name domains.json -o -name page.html \
                  -o -name actions_packet.md -o -name actions_recipients.json \
+                 -o -path '*/takedown/*' \
                  -o -name '*.har' -o -name '*.png' \) \
               -print 2>/dev/null || true
             echo '```'
@@ -180,6 +181,7 @@ jobs:
             submissions/**/actions_packet.md
             submissions/**/actions_recipients.json
             submissions/**/actions.json
+            submissions/**/takedown/*
             submissions/**/*.har
             submissions/**/*.png
           if-no-files-found: ignore

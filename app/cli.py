@@ -95,6 +95,29 @@ def cmd_actions(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_takedown(args: argparse.Namespace) -> int:
+    from .report import add_action
+    from .takedown import build_all, finalize
+
+    settings = Settings.from_env()
+    workspace = Workspace(args.seed, settings.submissions_dir).ensure()
+
+    if args.finalize:
+        return finalize(args.seed, contact=args.contact)
+    if args.record:
+        if not args.ref:
+            print("--record requires --ref <ticket/number>")
+            return 2
+        path = add_action(workspace, args.record, args.ref, args.note or "")
+        print(f"recorded {args.record} ref={args.ref} -> {path}")
+        return 0
+
+    index = build_all(workspace, args.seed, contact=args.contact)
+    print(f"takedown kit: {index}")
+    print(f"folder      : {index.parent}")
+    return 0
+
+
 def cmd_browse(args: argparse.Namespace) -> int:
     from .crawl.browser import capture
     from .crawl.harvest import format_summary, harvest_domains
@@ -265,6 +288,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="browser channel: 'chrome' (real Google Chrome, default) or 'chromium'",
     )
     browse.set_defaults(func=cmd_browse)
+
+    takedown = sub.add_parser(
+        "takedown",
+        help="generate ready-to-send takedown kit (.eml + form packets + index)",
+    )
+    takedown.add_argument("--seed", required=True)
+    takedown.add_argument("--contact", help="reporter contact for templates")
+    takedown.add_argument(
+        "--record", help="record an item code after submitting (e.g. ACT_TICKET)"
+    )
+    takedown.add_argument("--ref", help="reference/ticket number for --record")
+    takedown.add_argument("--note", default="", help="note for --record")
+    takedown.add_argument(
+        "--finalize",
+        action="store_true",
+        help="re-run pipeline so upload/ includes the ACT_* claims",
+    )
+    takedown.set_defaults(func=cmd_takedown)
 
     actions = sub.add_parser(
         "actions",

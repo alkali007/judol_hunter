@@ -55,6 +55,7 @@ def run(
 
     captured = None
     result = None
+    deposit_shot = None
 
     if use_browser:
         print("[2/7] capturing with real Chrome (homepage + deposit) ...")
@@ -62,6 +63,7 @@ def run(
 
         site = capture_site(f"https://{seed}", out_dir=workspace.raw)
         captured = site.result
+        deposit_shot = site.deposit_screenshot
         (workspace.base / "browser.json").write_text(
             json.dumps(captured.to_dict(), indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -147,7 +149,26 @@ def run(
     now = datetime.now(WIB)
     sub_id = submission_id or ("SUB-" + uuid.uuid4().hex[:8].upper())
 
-    assignment = assign(evidence)
+    screenshots: dict[str, list[dict]] = {}
+    if captured and getattr(captured, "screenshot_path", None):
+        screenshots.setdefault("active", []).append(
+            {
+                "path": captured.screenshot_path,
+                "title": "Screenshot halaman utama",
+                "caption": f"{captured.final_url} — {captured.title or '-'} "
+                f"(diambil {now.isoformat()})",
+            }
+        )
+    if deposit_shot:
+        screenshots.setdefault("payment", []).append(
+            {
+                "path": deposit_shot,
+                "title": "Screenshot halaman/modal deposit",
+                "caption": f"Halaman deposit (diambil {now.isoformat()})",
+            }
+        )
+
+    assignment = assign(evidence, screenshots=screenshots)
     claims = [
         ClaimItem(
             item_code=ev.item_code,
@@ -211,6 +232,7 @@ def run(
         claims_json_text=submission.model_dump_json(indent=2, exclude_none=True),
         method_lines=method_lines,
         closing_lines=closing_lines,
+        screenshots=screenshots,
     )
     build_pdf(workspace.dossier_path, assignment.pages)
     workspace.save_claims(submission)
@@ -225,12 +247,12 @@ def run(
     print(f"      upload files: {upload}")
 
     try:
-        from .report import build_packet
+        from .takedown import build_all
 
-        packet = build_packet(workspace, seed, contact=contact)
-        print(f"      actions packet: {packet}")
+        index = build_all(workspace, seed, contact=contact)
+        print(f"      takedown kit: {index}")
     except Exception as exc:  # noqa: BLE001
-        print(f"      (actions packet skipped: {exc})")
+        print(f"      (takedown kit skipped: {exc})")
 
     print("[6/7] validating ...")
     issues = validate_submission(

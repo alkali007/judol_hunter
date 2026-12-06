@@ -44,6 +44,9 @@ python -m app run --seed <domain> --browser --team "Tim X" --contact you@example
 python -m app actions --seed <domain> --generate   # paket laporan abuse + daftar penerima
 python -m app actions --seed <domain> --add ACT_ADUAN --ref <nomor> --note "Komdigi"
 python -m app actions --seed <domain> --verify     # cek NXDOMAIN/5xx (ACT_NXDOMAIN/ACT_BLOCK)
+python -m app takedown --seed <domain> --contact you@example.com  # .eml + form packets + INDEX
+python -m app takedown --seed <domain> --record ACT_TICKET --ref <nomor>
+python -m app takedown --seed <domain> --finalize  # embed ACT_* lalu perbarui upload/
 python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
 python -m app harvest --html page.html --har capture.har   # daftar domain operator kandidat
 python -m app validate --seed <domain>
@@ -77,7 +80,9 @@ Workflow: `.github/workflows/collect.yml`.
 
 ## Laporan abuse (ACT_*)
 
-`run` otomatis membuat `submissions/<domain>/actions_packet.md` + `actions_recipients.json`
+`run` otomatis membuat screenshot (halaman utama + deposit) yang **ikut tertanam di
+`dossier.pdf`**, plus `submissions/<domain>/takedown/` (email `.eml` siap kirim +
+form packet + `INDEX.md`) dan `actions_packet.md` + `actions_recipients.json`
 (penerima: hosting/registrar via RDAP, Cloudflare, Komdigi, TrustPositif,
 **payment gateway**, **ad network**, **app store** + template + rencana milestone).
 

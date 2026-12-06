@@ -14,6 +14,10 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import (
+    Image as RLImage,
+)
 from reportlab.platypus import (
     PageBreak,
     Paragraph,
@@ -30,6 +34,7 @@ class DossierPage:
     body: list[str] = field(default_factory=list)
     table: list[list[str]] | None = None
     notes: list[str] = field(default_factory=list)
+    images: list[dict] = field(default_factory=list)  # {"path","caption"}
 
 
 def build_pdf(
@@ -75,6 +80,23 @@ def build_pdf(
             )
             story.append(table)
             story.append(Spacer(1, 2 * mm))
+        for image in page.images:
+            path = image.get("path")
+            caption = image.get("caption", "")
+            if not path or not Path(path).exists():
+                continue
+            try:
+                iw, ih = ImageReader(str(path)).getSize()
+                max_w = 174 * mm
+                max_h = 225 * mm
+                scale = min(max_w / iw, max_h / ih, 1.0)
+                story.append(RLImage(str(path), width=iw * scale, height=ih * scale))
+                if caption:
+                    story.append(Spacer(1, 1 * mm))
+                    story.append(Paragraph(f"<i>{caption}</i>", styles["Italic"]))
+                story.append(Spacer(1, 2 * mm))
+            except Exception:  # noqa: BLE001
+                continue
         for note in page.notes:
             story.append(Paragraph(f"<i>{note}</i>", styles["Italic"]))
         if index != len(pages) - 1:
