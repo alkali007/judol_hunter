@@ -117,22 +117,69 @@ def build_rails(workspace, seed: str) -> list[Rail]:
     return rails
 
 
+def _first_file(base: Path, *relative: str) -> Path | None:
+    for rel in relative:
+        candidate = base / rel
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _largest_file(base: Path, pattern: str) -> Path | None:
+    try:
+        found = [p for p in base.rglob(pattern) if p.is_file()]
+    except OSError:
+        return None
+    if not found:
+        return None
+    try:
+        return max(found, key=lambda p: p.stat().st_size)
+    except OSError:
+        return found[0]
+
+
+def _attachment_paths(workspace) -> dict[str, Path | None]:
+    """Locate the proof files, wherever they happen to be.
+
+    A freshly captured workspace keeps ``dossier.pdf`` at the top and the
+    capture under ``raw/``; a re-downloaded CI artifact or the ``upload/`` pair
+    looks different. The kit must work in both cases instead of silently
+    sending reports without evidence.
+    """
+    base = workspace.base
+    return {
+        "dossier.pdf": _first_file(base, "dossier.pdf", "upload/dossier.pdf")
+        or _largest_file(base, "dossier.pdf"),
+        "screenshot.png": _first_file(
+            base, "raw/screenshot.png", "screenshot.png", "upload/screenshot.png"
+        )
+        or _largest_file(base, "*.png"),
+        "capture.har": _first_file(base, "raw/capture.har")
+        or _largest_file(base, "*.har"),
+    }
+
+
 def _attachments(
     workspace, *, max_bytes: int = 20 * 1024 * 1024, include_har: bool = False
 ) -> list[tuple[str, bytes, str, str]]:
-    items = [
-        ("dossier.pdf", workspace.dossier_path, "application", "pdf"),
-        ("screenshot.png", workspace.raw / "screenshot.png", "image", "png"),
-        ("capture.har", workspace.raw / "capture.har", "application", "json"),
-    ]
+    kinds = {
+        "dossier.pdf": ("application", "pdf"),
+        "screenshot.png": ("image", "png"),
+        "capture.har": ("application", "json"),
+    }
+    paths = _attachment_paths(workspace)
     out: list[tuple[str, bytes, str, str]] = []
     total = 0
-    for name, path, maintype, subtype in items:
+    for name, (maintype, subtype) in kinds.items():
         if name == "capture.har" and not include_har:
             continue  # usually ~10MB; too big for email — share via link instead
+        path = paths.get(name)
+        if path is None:
+            continue
         try:
-            if not path.exists():
-                continue
             data = path.read_bytes()
         except Exception:
             continue
@@ -209,7 +256,7 @@ def _write_form_kit(out: Path, rail: Rail, ctx: dict) -> None:
                 "target": rail.target,
                 "open_url": rail.url,
                 "fields": fields,
-                "lampiran": ["dossier.pdf", "screenshot.png", "capture.har"],
+                "lampiran": ctx.get("lampiran", []),
             },
             indent=2,
             ensure_ascii=False,
@@ -224,7 +271,9 @@ def _write_form_kit(out: Path, rail: Rail, ctx: dict) -> None:
         "Isi field berikut:",
         *[f"- **{k}**: {v}" for k, v in fields.items()],
         "",
-        "Lampirkan: `dossier.pdf`, `screenshot.png`, `capture.har`.",
+        "Lampirkan: "
+        + (", ".join(f"`{n}`" for n in ctx.get("lampiran", [])) or "(belum ada file bukti)")
+        + ".",
         "",
         f"Setelah submit, catat: `python -m app takedown --seed {ctx['seed']} "
         f"--record {rail.item_code} --ref <nomor>`",
@@ -244,12 +293,27 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
 
     rails = build_rails(workspace, seed)
     final_url, title, operators = _ctx(workspace, seed)
+    attach_paths = _attachment_paths(workspace)
+    missing = [name for name, path in attach_paths.items() if path is None]
+    have = [name for name, path in attach_paths.items() if path is not None]
+    print(f"takedown: lampiran siap -> {', '.join(have) or '(tidak ada)'}")
+    if missing:
+        print(
+            "takedown: belum ketemu "
+            + ", ".join(missing)
+            + " — dossier.pdf paling penting; taruh di "
+            + str(workspace.base)
+            + " atau "
+            + str(workspace.base / "upload")
+        )
+
     ctx = {
         "seed": seed,
         "final_url": final_url,
         "title": title,
         "operators": operators,
         "contact": contact,
+        "lampiran": have,
     }
 
     for rail in rails:
@@ -297,6 +361,17 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
         else:
             where = f"form → `form_{rail.rail}.md` ({rail.url})"
         idx.append(f"- [{rail.item_code}] {rail.target}: {where}")
+    idx += ["", "## Lampiran yang ikut terkirim"]
+    for name in ("dossier.pdf", "screenshot.png", "capture.har"):
+        path = attach_paths.get(name)
+        if path is None:
+            idx.append(f"- `{name}` — **belum ada** di workspace")
+            continue
+        try:
+            rel = path.relative_to(workspace.base)
+        except ValueError:
+            rel = path
+        idx.append(f"- `{name}` — `{rel}` ({path.stat().st_size // 1024} KB)")
     idx += [
         "",
         "> `.eml` melampirkan `dossier.pdf` + `screenshot.png`. `capture.har` tidak "

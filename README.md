@@ -225,6 +225,35 @@ mempertahankan `team`, `submission_id`, `cluster_claim`, serta `tools_used` dari
 disalin ke `upload-prev/<stamp>/` sebelum ditimpa. Pakai `--recapture` hanya bila
 memang ingin capture baru (situs bisa saja sudah 403/berubah).
 
+### Kalau workspace-nya hilang (artifact diunduh ulang)
+
+`submissions/` di-*gitignore*, jadi satu-satunya salinan tahan lama adalah artifact
+GitHub Actions. Kit tetap bisa dibangun dari folder artifact apa adanya:
+
+```bash
+# taruh folder artifact di submissions/<seed>/ (atau set SUBMISSIONS_DIR)
+python -m app takedown --seed <domain> --contact you@example.com
+# -> "takedown: lampiran siap -> dossier.pdf, screenshot.png"
+```
+
+Lampiran dicari otomatis (`dossier.pdf` di root workspace **atau** `upload/`,
+screenshot `.png` terbesar, `capture.har` bila ada), lalu dicetak di terminal dan
+di bagian "Lampiran yang ikut terkirim" pada `takedown/INDEX.md`. Kalau ada yang
+tidak ketemu, kit tetap dibuat tetapi memberi tahu file mana yang kurang — jadi
+tidak ada laporan yang terkirim tanpa bukti secara diam-diam.
+
+### `REPORT_LOG.md` — ledger ref ID (di-track git)
+
+`submissions/` bisa terhapus; nomor tiket asli tidak boleh ikut hilang. Setiap
+`--record` menambah satu baris ke `REPORT_LOG.md` di root repo (append-only, tidak
+dobel untuk ref yang sama), sehingga bukti `ACT_*` tetap ada walau workspace
+lenyap:
+
+```bash
+python -m app takedown --seed <domain> --record ACT_ADUAN --ref 12345 --note aduankonten.id
+# actions.json (workspace) + REPORT_LOG.md (repo, bisa di-commit)
+```
+
 ## Catatan
 
 Jangan commit kredensial / API key. Lihat `.gitignore`.

@@ -372,14 +372,48 @@ def build_packet(workspace, seed: str, *, contact: str | None = None) -> Path:
     return packet
 
 
+def _append_ledger(seed: str, item_code: str, ref_id: str, note: str) -> Path:
+    """Keep the ticket numbers in a git-tracked file, not only in the workspace.
+
+    ``submissions/`` is gitignored, so a deleted workspace used to mean the
+    real reference numbers (the only thing that makes ``ACT_*`` valid) were
+    gone forever. The ledger is append-only and lives next to the code.
+    """
+    ledger = Path(__file__).resolve().parents[1] / "REPORT_LOG.md"
+    header = (
+        "# Ledger laporan (ref ID asli)\n\n"
+        "Setiap baris = satu laporan yang benar-benar dikirim manusia.\n"
+        "Jangan diisi kalau belum ada nomor tiket/aduan.\n\n"
+        "| waktu | seed | item | ref | catatan |\n"
+        "| --- | --- | --- | --- | --- |\n"
+    )
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z")
+    row = f"| {stamp} | {seed} | {item_code} | {ref_id} | {note or '-'} |\n"
+    if ledger.exists():
+        existing = ledger.read_text(encoding="utf-8")
+        if f"| {ref_id} |" in existing:
+            return ledger  # sudah tercatat, jangan dobel
+    if not ledger.exists():
+        ledger.write_text(header + row, encoding="utf-8")
+        return ledger
+    with ledger.open("a", encoding="utf-8") as fh:
+        fh.write(row)
+    return ledger
+
+
 def add_action(workspace, item_code: str, ref_id: str, note: str = "") -> Path:
     path = workspace.base / "actions.json"
     rows = _load_json(path, [])
     if not isinstance(rows, list):
         rows = []
-    rows.append({"item_code": item_code, "ref_id": ref_id, "note": note})
+    if not any(
+        isinstance(r, dict) and r.get("item_code") == item_code and r.get("ref_id") == ref_id
+        for r in rows
+    ):
+        rows.append({"item_code": item_code, "ref_id": ref_id, "note": note})
     workspace.base.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    _append_ledger(workspace.seed, item_code, ref_id, note)
     return path
 
 
