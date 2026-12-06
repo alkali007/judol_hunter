@@ -3,7 +3,8 @@
 Hacked sites often serve judol content *on the same URL* (parasite SEO) and
 only reference the real gambling brand via links/scripts/canonical/redirects.
 This module walks the captured HTML and the HAR to surface those hosts,
-excluding the seed's own domain and common infrastructure noise.
+excluding the seed's own domain and common infrastructure noise, and
+classifying each host as an operator (judol brand) or an asset/CDN host.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ _MULTI_TLDS = {
     "com.ph", "com.vn", "co.in", "co.kr", "com.tr", "com.cn",
 }
 
-# Common infra / non-operator hosts to ignore as "operator candidates".
+# Common infra / non-operator hosts to ignore entirely.
 _DENY_EXACT = {
     "w3.org", "schema.org", "jquery.com", "bootstrapcdn.com", "unpkg.com",
     "jsdelivr.net", "cdnjs.cloudflare.com", "google.com", "googleapis.com",
@@ -52,7 +53,25 @@ _DENY_SUFFIX = (
     ".google.com", ".googleapis.com", ".gstatic.com", ".google-analytics.com",
     ".googletagmanager.com", ".doubleclick.net", ".cloudflare.com",
     ".facebook.com", ".fbcdn.net", ".amazonaws.com", ".akamaihd.net",
+    ".ampproject.org", ".gstatic.cn", ".mxpnl.com",
 )
+
+# Hosts whose URL path looks like static media -> asset/CDN, not operator.
+_IMG_EXT = (
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif",
+)
+_ASSET_PATH_HINTS = (
+    "/gmb/", "/img/", "/image", "/images/", "/assets/", "/static/",
+    "/uploads/", "/media/", "/logo", "/thumbnail", "/banner",
+)
+
+# Gambling-brand keywords: strong operator signal in a hostname.
+_JUDOL_KEYWORDS = {
+    "slot", "gacor", "togel", "toto", "rtp", "jackpot", "maxwin", "hoki",
+    "bos", "bandar", "agen", "judi", "casino", "kasino", "poker", "domino",
+    "scatter", "mahjong", "zeus", "olympus", "jitu", "jp", "4d", "qq",
+    "deposit", "bonus", "wd", "senang", "hoki",
+}
 
 _BRAND_STOP = {
     "situs", "slot", "gacor", "malam", "ini", "terpercaya", "maxwin", "login",
@@ -61,13 +80,17 @@ _BRAND_STOP = {
     "alternatif", "terbaru", "terbaik", "hari", "jackpot", "rtp", "pasti",
 }
 
+_ROLE_RANK = {"operator": 2, "unknown": 1, "asset": 0}
+
 
 @dataclass
 class Candidate:
     host: str
     registrable: str
     likely: bool = False
+    role: str = "unknown"
     refs: int = 0
+    image_hits: int = 0
     sources: set[str] = field(default_factory=set)
     examples: list[str] = field(default_factory=list)
 
@@ -87,6 +110,7 @@ class HarvestResult:
                     "host": c.host,
                     "registrable": c.registrable,
                     "likely": c.likely,
+                    "role": c.role,
                     "refs": c.refs,
                     "sources": sorted(c.sources),
                     "examples": c.examples,
@@ -135,35 +159,56 @@ def _host_of(url: str) -> str:
     return host
 
 
-def _har_refs(har_path: Path) -> list[tuple[str, str]]:
+def _kind_from_url(url: str) -> str:
+    path = urlparse(url).path.lower()
+    if path.endswith(_IMG_EXT) or any(h in path for h in _ASSET_PATH_HINTS):
+        return "image"
+    return "page"
+
+
+def _har_refs(har_path: Path) -> list[tuple[str, str, str]]:
     try:
         data = json.loads(har_path.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return []
-    refs: list[tuple[str, str]] = []
+    refs: list[tuple[str, str, str]] = []
     for entry in data.get("log", {}).get("entries", []):
-        req = entry.get("request", {})
-        if req.get("url"):
-            refs.append((req["url"], "har-request"))
-        resp = entry.get("response", {})
+        req = entry.get("request", {}) or {}
+        resp = entry.get("response", {}) or {}
+        mime = (resp.get("content", {}) or {}).get("mimeType", "") or ""
+        url = req.get("url", "")
+        kind = "image" if mime.startswith("image/") else _kind_from_url(url)
+        if url:
+            refs.append((url, "har-request", kind))
         if resp.get("redirectURL"):
-            refs.append((resp["redirectURL"], "har-redirect"))
+            refs.append((resp["redirectURL"], "har-redirect", "page"))
     return refs
 
 
-def _html_refs(html: str, base_url: str) -> list[tuple[str, str]]:
-    refs: list[tuple[str, str]] = []
+def _html_refs(html: str, base_url: str) -> list[tuple[str, str, str]]:
+    refs: list[tuple[str, str, str]] = []
     for pattern, source in (
         (HREF_RE, "href"),
-        (SRC_RE, "script-src"),
+        (SRC_RE, "src"),
         (CANONICAL_RE, "canonical"),
         (OG_URL_RE, "og:url"),
         (META_REFRESH_RE, "meta-refresh"),
         (ABS_URL_RE, "text-url"),
     ):
         for match in pattern.findall(html):
-            refs.append((urljoin(base_url, match.strip()), source))
+            url = urljoin(base_url, match.strip())
+            refs.append((url, source, _kind_from_url(url)))
     return refs
+
+
+def _is_likely(host: str, brand: list[str]) -> bool:
+    if any(token in host for token in brand):
+        return True
+    # substring match for keywords of length >= 3 ("slot" in "slotgacor", "bos" in "muliabos")
+    if any(kw in host for kw in _JUDOL_KEYWORDS if len(kw) >= 3):
+        return True
+    labels = re.split(r"[.\-]", host)
+    return any(label in _JUDOL_KEYWORDS for label in labels)
 
 
 def harvest_domains(
@@ -183,7 +228,7 @@ def harvest_domains(
         refs.extend(_har_refs(Path(har_path)))
 
     agg: dict[str, Candidate] = {}
-    for url, source in refs:
+    for url, source, kind in refs:
         host = _host_of(url)
         if not host or _is_denied(host):
             continue
@@ -192,25 +237,37 @@ def harvest_domains(
             continue  # same registered domain -> subdomain/domain-farm, not a candidate
         cand = agg.setdefault(host, Candidate(host=host, registrable=reg))
         cand.refs += 1
+        if kind == "image":
+            cand.image_hits += 1
         cand.sources.add(source)
         if len(cand.examples) < 3 and url not in cand.examples:
             cand.examples.append(url)
 
     for cand in agg.values():
-        cand.likely = any(token in cand.host for token in brand)
+        cand.likely = _is_likely(cand.host, brand)
+        if cand.refs and cand.image_hits >= max(2, int(cand.refs * 0.6)):
+            cand.role = "asset"
+        elif cand.likely:
+            cand.role = "operator"
+        else:
+            cand.role = "unknown"
 
     candidates = sorted(
-        agg.values(), key=lambda c: (c.likely, c.refs), reverse=True
+        agg.values(),
+        key=lambda c: (_ROLE_RANK.get(c.role, 0), c.likely, c.refs),
+        reverse=True,
     )
     return HarvestResult(primary_host=primary_host, title=title, candidates=candidates)
 
 
-def format_summary(result: HarvestResult, *, limit: int = 10) -> str:
+def format_summary(result: HarvestResult, *, limit: int = 12) -> str:
     if not result.candidates:
         return "no candidate operator domains found"
     lines = []
     for cand in result.candidates[:limit]:
-        flag = "*" if cand.likely else " "
-        sources = ",".join(sorted(cand.sources))
-        lines.append(f" {flag} {cand.host:<32} refs={cand.refs:<3} [{sources}]")
+        flag = "*" if cand.role == "operator" else " "
+        lines.append(
+            f" {flag} {cand.host:<28} role={cand.role:<8} refs={cand.refs:<3} "
+            f"[{','.join(sorted(cand.sources))}]"
+        )
     return "\n".join(lines)
