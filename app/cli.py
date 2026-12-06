@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 from pathlib import Path
 
 from .config import REPO_ROOT, Settings
@@ -25,6 +27,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         depth=args.depth,
         max_pages=args.max_pages,
         do_crawl=not args.no_crawl,
+        use_browser=args.browser,
         allow_empty=args.allow_empty,
     )
 
@@ -61,6 +64,35 @@ def cmd_score(args: argparse.Namespace) -> int:
     sub = _load(args.claims)
     result = score_submission(sub, operator_rank=args.operator_rank)
     print(format_score(result))
+    return 0
+
+
+def cmd_browse(args: argparse.Namespace) -> int:
+    from .crawl.browser import capture
+
+    settings = Settings.from_env()
+    if args.out:
+        out_dir = Path(args.out)
+    else:
+        slug = "".join(
+            c if (c.isalnum() or c in "._-") else "_" for c in args.url
+        )
+        out_dir = settings.submissions_dir / "_browse" / slug
+
+    result = capture(
+        args.url, out_dir=out_dir, mobile=args.mobile, channel=args.channel
+    )
+    payload = result.to_dict()
+    (Path(out_dir) / "browser.json").write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    if result.cloudflare:
+        print(
+            "NOTE: Cloudflare challenge detected; headless Chrome may be blocked. "
+            "Try a self-hosted Indonesian runner.",
+            file=sys.stderr,
+        )
     return 0
 
 
@@ -113,6 +145,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-pages", type=int, default=50)
     run.add_argument("--no-crawl", action="store_true", help="skip crawling")
     run.add_argument(
+        "--browser",
+        action="store_true",
+        help="use real Chrome (Playwright) instead of the static httpx crawl",
+    )
+    run.add_argument(
         "--allow-empty",
         action="store_true",
         help="exit 0 instead of 2 when no evidence is collected yet",
@@ -133,6 +170,20 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--claims", required=True)
     score.add_argument("--operator-rank", type=int, default=1)
     score.set_defaults(func=cmd_score)
+
+    browse = sub.add_parser(
+        "browse",
+        help="open a URL in real Chrome, follow redirects, save HAR + screenshot",
+    )
+    browse.add_argument("--url", required=True, help="full URL, e.g. https://host/path")
+    browse.add_argument("--out", help="output directory")
+    browse.add_argument("--mobile", action="store_true", help="emulate a mobile device")
+    browse.add_argument(
+        "--channel",
+        default="chrome",
+        help="browser channel: 'chrome' (real Google Chrome, default) or 'chromium'",
+    )
+    browse.set_defaults(func=cmd_browse)
 
     selfcheck = sub.add_parser(
         "selfcheck", help="validate + score the bundled reference example"

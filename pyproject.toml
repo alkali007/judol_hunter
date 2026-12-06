@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.5",
     "reportlab>=4.0",
     "pypdf>=4.0",
+    "playwright>=1.40",
 ]
 
 [tool.setuptools.packages.find]

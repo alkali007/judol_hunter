@@ -1,10 +1,10 @@
-# Core (installed in this environment)
+# Core
 httpx>=0.28
 pydantic>=2.5
 reportlab>=4.0
 pypdf>=4.0
+playwright>=1.40      # real Chrome: cloaked redirects, HAR, screenshots
 
-# Optional — needed for richer collectors / crawl
-# playwright>=1.40     # HAR capture, JS-heavy pages, screenshots
+# Optional — richer collectors
 # dnspython>=2.6       # DNS A/NS
 # python-whois>=0.9    # WHOIS / registrar

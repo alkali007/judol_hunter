@@ -1,35 +1,46 @@
 name: judol-hunter
 
-# push/PR -> run lint + selfcheck only (no secrets needed).
-# workflow_dispatch -> additionally run the per-seed collection pipeline.
+# push/PR -> lint + selfcheck only (no secrets needed).
+# workflow_dispatch -> either:
+#   * url  -> open it in REAL Google Chrome, follow cloaked redirects, save HAR+screenshot
+#   * seed -> run the evidence pipeline for that domain (with real Chrome if enabled)
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
+      url:
+        description: "URL to open in real Chrome (optional, e.g. https://hacked.site/journal)"
+        required: false
+        type: string
       seed:
-        description: "Seed domain (bare, e.g. abc-slot123.xyz)"
-        required: true
+        description: "Seed domain for full pipeline (optional, bare domain)"
+        required: false
         type: string
       category:
-        description: "category_claim"
+        description: "category_claim (pipeline mode)"
         required: false
         default: judol
         type: choice
         options: [judol, penipuan, ilegal_lain, tidak_yakin]
       depth:
-        description: "Crawl depth"
+        description: "Crawl depth (static httpx mode only)"
         required: false
         default: "2"
         type: string
       max_pages:
-        description: "Max pages to crawl"
+        description: "Max pages to crawl (static httpx mode only)"
         required: false
         default: "50"
         type: string
+      browser:
+        description: "Use real Chrome (Playwright) for the seed"
+        required: false
+        default: true
+        type: boolean
       no_crawl:
-        description: "Skip crawling (--no-crawl)"
+        description: "Skip crawling"
         required: false
         default: false
         type: boolean
@@ -71,10 +82,9 @@ jobs:
         run: python -m app selfcheck
 
   collect:
-    name: Collect for one seed
+    name: Collect (real Chrome / pipeline)
     needs: checks
-    # Only run on manual dispatch with a seed. Skipped on push/PR.
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.seed != ''
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -90,20 +100,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run pipeline
+      # ubuntu-latest ships Google Chrome; Playwright uses it via channel="chrome".
+      - name: Verify Google Chrome
+        run: |
+          google-chrome --version || google-chrome-stable --version || chromium --version || {
+            echo "Google Chrome not found on runner"; exit 1; }
+
+      - name: Run (browse URL or pipeline for seed)
         # NETRA_API_KEY lives in repo Secrets — never commit it.
         env:
           NETRA_API_KEY: ${{ secrets.NETRA_API_KEY }}
+          URL: ${{ github.event.inputs.url }}
           SEED: ${{ github.event.inputs.seed }}
           CATEGORY: ${{ github.event.inputs.category }}
           DEPTH: ${{ github.event.inputs.depth }}
           MAXPAGES: ${{ github.event.inputs.max_pages }}
+          BROWSER: ${{ github.event.inputs.browser }}
           NO_CRAWL: ${{ github.event.inputs.no_crawl }}
         run: |
           set -euo pipefail
-          args=(--seed "$SEED" --category "${CATEGORY:-judol}" --depth "${DEPTH:-2}" --max-pages "${MAXPAGES:-50}" --allow-empty)
-          if [ "${NO_CRAWL:-false}" = "true" ]; then args+=(--no-crawl); fi
-          python -m app run "${args[@]}"
+          if [ -n "${URL:-}" ]; then
+            echo "::notice::Browsing in real Chrome: $URL"
+            python -m app browse --url "$URL" --out "submissions/_browse"
+          elif [ -n "${SEED:-}" ]; then
+            args=(--seed "$SEED" --category "${CATEGORY:-judol}" --depth "${DEPTH:-2}" --max-pages "${MAXPAGES:-50}" --allow-empty)
+            if [ "${BROWSER:-true}" = "true" ]; then args+=(--browser); fi
+            if [ "${NO_CRAWL:-false}" = "true" ]; then args+=(--no-crawl); fi
+            python -m app run "${args[@]}"
+          else
+            echo "Provide either 'url' (browse) or 'seed' (pipeline)."; exit 1
+          fi
 
       - name: Summarise outputs
         if: always()
@@ -112,14 +138,16 @@ jobs:
           {
             echo "### Output files"
             echo '```'
-            find submissions -type f \( -name claims.json -o -name dossier.pdf \) -print 2>/dev/null || true
+            find submissions -type f \
+              \( -name claims.json -o -name dossier.pdf -o -name browser.json -o -name '*.har' -o -name '*.png' \) \
+              -print 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # NOTE: on a PUBLIC repo, workflow artifacts are publicly downloadable.
-      # Only commit/upload redacted deliverables (claims.json + dossier.pdf).
-      # Raw crawled pages stay under submissions/**/raw/ and are git-ignored.
-      - name: Upload submission artifacts (deliverables only)
+      # Only redacted deliverables should be committed/shared. Raw pages under
+      # submissions/**/raw/ are git-ignored but captured here for inspection.
+      - name: Upload artifacts (deliverables + browser capture)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -127,5 +155,8 @@ jobs:
           path: |
             submissions/**/claims.json
             submissions/**/dossier.pdf
+            submissions/**/browser.json
+            submissions/**/*.har
+            submissions/**/*.png
           if-no-files-found: ignore
           retention-days: 7

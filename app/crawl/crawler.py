@@ -104,18 +104,28 @@ def crawl(
     return result
 
 
-def capture_har(start_url: str, *, out_path: str) -> str:
-    """Capture requests (XHR/fetch/trackers/redirects) via Playwright.
+def capture_har(
+    start_url: str,
+    *,
+    out_dir: str | None = None,
+    out_path: str | None = None,
+    channel: str = "chrome",
+) -> str:
+    """Capture requests (redirects/XHR/trackers) via real Chrome.
 
-    TODO(discovery): implement with Playwright.
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            ctx = browser.new_context(record_har_path=out_path)
-            page = ctx.new_page()
-            page.goto(start_url, wait_until="networkidle")
-            ...
-    Returns the HAR path.
+    Thin wrapper over :func:`app.crawl.browser.capture`. Returns the HAR path.
     """
-    raise NotImplementedError(
-        "HAR capture needs Playwright; install it and implement capture_har()."
+    from pathlib import Path
+
+    from .browser import capture
+
+    directory = Path(out_dir) if out_dir else (
+        Path(out_path).parent if out_path else Path(".")
     )
+    result = capture(start_url, out_dir=directory, channel=channel)
+    if result.har_path is None:
+        raise RuntimeError("HAR capture failed (no HAR written)")
+    if out_path and Path(result.har_path) != Path(out_path):
+        Path(out_path).write_bytes(Path(result.har_path).read_bytes())
+        return out_path
+    return result.har_path

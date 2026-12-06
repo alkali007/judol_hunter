@@ -7,6 +7,7 @@ right now, so ``run`` will stop after crawling until they are implemented.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -40,6 +41,7 @@ def run(
     depth: int = 2,
     max_pages: int = 50,
     do_crawl: bool = True,
+    use_browser: bool = False,
     allow_empty: bool = False,
 ) -> int:
     settings = settings or Settings.from_env()
@@ -47,7 +49,35 @@ def run(
     print(f"[1/6] workspace: {workspace.base}")
 
     result = None
-    if do_crawl:
+    if use_browser:
+        print("[2/6] capturing with real Chrome (Playwright) ...")
+        from .crawl.browser import capture
+        from .crawl.crawler import CrawlResult, Page
+
+        captured = capture(f"https://{seed}", out_dir=workspace.raw)
+        (workspace.base / "browser.json").write_text(
+            json.dumps(captured.to_dict(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        print(
+            f"      final: {captured.final_url} "
+            f"(status {captured.status}, cloudflare={captured.cloudflare})"
+        )
+        for hop in captured.redirects:
+            print(f"        -> {hop}")
+        target = captured.final_host.removeprefix("www.")
+        if target and target != seed.removeprefix("www."):
+            print(f"      ⚠ cloaked to host: {captured.final_host}")
+        workspace.save_raw(_safe_name(captured.requested_url) + ".html", captured.html)
+        result = CrawlResult()
+        result.pages[captured.requested_url] = Page(
+            captured.requested_url, captured.status, captured.html, {}
+        )
+        if captured.final_url != captured.requested_url:
+            result.pages[captured.final_url] = Page(
+                captured.final_url, captured.status, captured.html, {}
+            )
+    elif do_crawl:
         print(f"[2/6] crawling https://{seed} (depth={depth}, max={max_pages}) ...")
         result = crawl(f"https://{seed}", max_depth=depth, max_pages=max_pages)
         if not result.pages:

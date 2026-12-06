@@ -39,6 +39,8 @@ TIDAK diterima — hanya bukti dari halaman publik.
 pip install -r requirements.txt
 python -m app selfcheck                         # sanity: contoh panitia lolos + skor 20
 python -m app run --seed <domain> --category judol
+python -m app run --seed <domain> --browser     # pakai Chrome asli (Playwright)
+python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot
 python -m app validate --seed <domain>
 python -m app score --claims submissions/<domain>/claims.json
 ```
@@ -48,15 +50,24 @@ python -m app score --claims submissions/<domain>/claims.json
 Workflow: `.github/workflows/collect.yml`.
 
 - **push / pull_request** → hanya *lint + selfcheck* (tanpa secret).
-- **workflow_dispatch** (manual, dari tab Actions) → jalankan pipeline untuk
-  satu `seed` yang diisi saat trigger.
+- **workflow_dispatch** (manual, dari tab Actions):
+  - isi `url` → buka di **Chrome asli** (Playwright), ikuti redirect cloaking,
+    simpan HAR + screenshot (`browse`).
+  - atau isi `seed` → jalankan pipeline untuk domain itu (centang `browser`
+    untuk pakai Chrome asli).
+- `ubuntu-latest` sudah punya **Google Chrome**; Playwright memakainya via
+  `channel="chrome"` (bukan Chromium bawaan).
 - Set `NETRA_API_KEY` di **Settings → Secrets and variables → Actions**.
   Jangan pernah commit key.
 
 > **Privasi:** di repo publik, **artifact workflow bisa diunduh siapa saja**.
-> Workflow hanya mengunggah deliverable (`claims.json`, `dossier.pdf`) dan
-> mewajibkan data sudah diredaksi. Halaman mentah ada di
-> `submissions/**/raw/` dan di-`.gitignore`.
+> Workflow mengunggah deliverable (`claims.json`, `dossier.pdf`) + hasil
+> browser (`browser.json`, `*.har`, `*.png`); pastikan data sudah diredaksi.
+> Halaman mentah ada di `submissions/**/raw/` dan di-`.gitignore`.
+
+> **Cloaking/geo:** redirect judol kadang hanya muncul untuk IP Indonesia.
+> Runner GitHub ber-IP US, jadi untuk kasus itu jalankan job pada
+> **self-hosted runner di VPS Indonesia** (mis. AWS `ap-southeast-3` Jakarta).
 
 ## Catatan
 
