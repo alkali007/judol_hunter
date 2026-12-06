@@ -69,6 +69,7 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 def cmd_browse(args: argparse.Namespace) -> int:
     from .crawl.browser import capture
+    from .crawl.harvest import format_summary, harvest_domains
 
     settings = Settings.from_env()
     if args.out:
@@ -78,21 +79,70 @@ def cmd_browse(args: argparse.Namespace) -> int:
             c if (c.isalnum() or c in "._-") else "_" for c in args.url
         )
         out_dir = settings.submissions_dir / "_browse" / slug
+    out_dir = Path(out_dir)
 
     result = capture(
         args.url, out_dir=out_dir, mobile=args.mobile, channel=args.channel
     )
+    out_dir.mkdir(parents=True, exist_ok=True)
     payload = result.to_dict()
-    (Path(out_dir) / "browser.json").write_text(
+    (out_dir / "browser.json").write_text(
         json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    (out_dir / "page.html").write_text(
+        result.html or "", encoding="utf-8", errors="replace"
+    )
+
+    harvested = harvest_domains(
+        result.html,
+        base_url=result.final_url,
+        title=result.title,
+        primary_host=result.final_host,
+        har_path=result.har_path,
+    )
+    (out_dir / "domains.json").write_text(
+        json.dumps(harvested.to_dict(), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
     print(json.dumps(payload, indent=2, ensure_ascii=False))
+    print("\nCandidate operator domains (* = likely, matches page title):")
+    print(format_summary(harvested))
     if result.cloudflare:
         print(
             "NOTE: Cloudflare challenge detected; headless Chrome may be blocked. "
             "Try a self-hosted Indonesian runner.",
             file=sys.stderr,
         )
+    return 0
+
+
+def cmd_harvest(args: argparse.Namespace) -> int:
+    from .crawl.harvest import format_summary, harvest_domains
+
+    html_path = Path(args.html)
+    html = (
+        html_path.read_text(encoding="utf-8", errors="replace")
+        if html_path.exists()
+        else ""
+    )
+    result = harvest_domains(
+        html,
+        base_url=args.base_url or "",
+        title=args.title or "",
+        primary_host=args.primary_host or "",
+        har_path=args.har,
+    )
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "domains.json").write_text(
+            json.dumps(result.to_dict(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    print("\nTop candidates:")
+    print(format_summary(result))
     return 0
 
 
@@ -184,6 +234,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="browser channel: 'chrome' (real Google Chrome, default) or 'chromium'",
     )
     browse.set_defaults(func=cmd_browse)
+
+    harvest = sub.add_parser(
+        "harvest",
+        help="list candidate operator domains from a captured page.html + HAR",
+    )
+    harvest.add_argument("--html", required=True, help="captured page HTML")
+    harvest.add_argument("--har", help="captured HAR file")
+    harvest.add_argument(
+        "--base-url", default="", help="base URL to resolve relative links"
+    )
+    harvest.add_argument("--title", default="", help="page title (brand matching)")
+    harvest.add_argument("--primary-host", default="", help="seed host to exclude")
+    harvest.add_argument("--out", help="directory to write domains.json")
+    harvest.set_defaults(func=cmd_harvest)
 
     selfcheck = sub.add_parser(
         "selfcheck", help="validate + score the bundled reference example"

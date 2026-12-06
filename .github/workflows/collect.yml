@@ -139,7 +139,9 @@ jobs:
             echo "### Output files"
             echo '```'
             find submissions -type f \
-              \( -name claims.json -o -name dossier.pdf -o -name browser.json -o -name '*.har' -o -name '*.png' \) \
+              \( -name claims.json -o -name dossier.pdf -o -name browser.json \
+                 -o -name domains.json -o -name page.html \
+                 -o -name '*.har' -o -name '*.png' \) \
               -print 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -156,6 +158,8 @@ jobs:
             submissions/**/claims.json
             submissions/**/dossier.pdf
             submissions/**/browser.json
+            submissions/**/domains.json
+            submissions/**/page.html
             submissions/**/*.har
             submissions/**/*.png
           if-no-files-found: ignore

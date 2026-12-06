@@ -40,7 +40,8 @@ pip install -r requirements.txt
 python -m app selfcheck                         # sanity: contoh panitia lolos + skor 20
 python -m app run --seed <domain> --category judol
 python -m app run --seed <domain> --browser     # pakai Chrome asli (Playwright)
-python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot
+python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
+python -m app harvest --html page.html --har capture.har   # daftar domain operator kandidat
 python -m app validate --seed <domain>
 python -m app score --claims submissions/<domain>/claims.json
 ```

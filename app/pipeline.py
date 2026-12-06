@@ -69,6 +69,24 @@ def run(
         if target and target != seed.removeprefix("www."):
             print(f"      ⚠ cloaked to host: {captured.final_host}")
         workspace.save_raw(_safe_name(captured.requested_url) + ".html", captured.html)
+
+        from .crawl.harvest import format_summary, harvest_domains
+
+        harvested = harvest_domains(
+            captured.html,
+            base_url=captured.final_url,
+            title=captured.title,
+            primary_host=captured.final_host,
+            har_path=captured.har_path,
+        )
+        (workspace.base / "domains.json").write_text(
+            json.dumps(harvested.to_dict(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        if harvested.candidates:
+            print("      candidate operator domains:")
+            print(format_summary(harvested))
+
         result = CrawlResult()
         result.pages[captured.requested_url] = Page(
             captured.requested_url, captured.status, captured.html, {}
