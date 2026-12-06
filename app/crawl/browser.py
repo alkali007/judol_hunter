@@ -50,6 +50,7 @@ class BrowserResult:
     title: str = ""
     html: str = ""
     cloudflare: bool = False
+    browser_channel: str = ""
     har_path: str | None = None
     screenshot_path: str | None = None
 
@@ -66,6 +67,7 @@ class BrowserResult:
             "status": self.status,
             "title": self.title,
             "cloudflare": self.cloudflare,
+            "browser_channel": self.browser_channel,
             "har_path": self.har_path,
             "screenshot_path": self.screenshot_path,
         }
@@ -108,6 +110,7 @@ def capture(
     timezone_id: str = "Asia/Jakarta",
     referer: str = "https://www.google.com/",
     channel: str = "chrome",
+    allow_chromium_fallback: bool = True,
     headless: bool = True,
     nav_timeout_ms: int = 45000,
     settle_ms: int = 3000,
@@ -139,15 +142,29 @@ def capture(
             if sys.platform.startswith("linux")
             else []
         )
-        try:
-            browser = pw.chromium.launch(
-                channel=channel, headless=headless, args=launch_args
-            )
-        except Exception as exc:  # noqa: BLE001
+        # Prefer real Google Chrome (channel="chrome"); fall back to Playwright's
+        # bundled Chromium if Chrome isn't found (handles runner image differences).
+        attempts: list[str | None] = [channel] if channel else [None]
+        if channel and allow_chromium_fallback:
+            attempts.append(None)
+        browser = None
+        used_channel = channel or "chromium"
+        last_exc: Exception | None = None
+        for attempt in attempts:
+            try:
+                browser = pw.chromium.launch(
+                    channel=attempt, headless=headless, args=launch_args
+                )
+                used_channel = attempt or "chromium"
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+        if browser is None:
             raise RuntimeError(
-                f"could not launch browser channel={channel!r}: {exc}. "
-                "On ubuntu-latest Google Chrome is preinstalled; locally install Chrome."
-            ) from exc
+                f"could not launch any browser (tried {attempts}): {last_exc}. "
+                "Ensure Google Chrome is installed, or run "
+                "`python -m playwright install --with-deps chromium` for the fallback."
+            )
 
         context = browser.new_context(
             user_agent=MOBILE_UA if mobile else DESKTOP_UA,
@@ -217,6 +234,7 @@ def capture(
         title=title,
         html=html,
         cloudflare=_looks_cloudflare(title, html),
+        browser_channel=used_channel,
         har_path=str(har_path) if har_path.exists() else None,
         screenshot_path=(
             str(screenshot_path)
