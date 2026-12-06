@@ -52,6 +52,12 @@ on:
         required: false
         default: false
         type: boolean
+      task:
+        description: "auto = browse/run by input; takedown = build the abuse kit only"
+        required: false
+        default: auto
+        type: choice
+        options: [auto, takedown]
 
 # Never run two collections for the same ref at once.
 concurrency:
@@ -110,15 +116,17 @@ jobs:
 
       # Download bundled Chromium as a fallback if system Chrome isn't detectable.
       - name: Install Playwright Chromium (fallback)
+        if: github.event.inputs.task != 'takedown'
         run: python -m playwright install chromium
 
       # ubuntu-latest ships Google Chrome; Playwright uses it via channel="chrome".
       - name: Verify Google Chrome
+        if: github.event.inputs.task != 'takedown'
         run: |
           google-chrome --version || google-chrome-stable --version || chromium --version || {
             echo "Google Chrome not found on runner"; exit 1; }
 
-      - name: Run (browse URL or pipeline for seed)
+      - name: Run (browse URL / pipeline for seed / takedown kit)
         # NETRA_API_KEY lives in repo Secrets — never commit it.
         env:
           NETRA_API_KEY: ${{ secrets.NETRA_API_KEY }}
@@ -131,8 +139,18 @@ jobs:
           MAXPAGES: ${{ github.event.inputs.max_pages }}
           BROWSER: ${{ github.event.inputs.browser }}
           NO_CRAWL: ${{ github.event.inputs.no_crawl }}
+          TASK: ${{ github.event.inputs.task }}
         run: |
           set -euo pipefail
+          if [ "${TASK:-auto}" = "takedown" ]; then
+            # Kit building stays in CI too: it makes a passive HTTP request to
+            # the target (no JS, but still a touch) + RDAP/hosting lookups.
+            [ -n "${SEED:-}" ] || { echo "takedown needs the 'seed' input"; exit 1; }
+            kit=(--seed "$SEED")
+            if [ -n "${CONTACT:-}" ]; then kit+=(--contact "$CONTACT"); fi
+            python -m app takedown "${kit[@]}"
+            exit 0
+          fi
           if [ -n "${URL:-}" ]; then
             echo "::notice::Browsing in real Chrome: $URL"
             python -m app browse --url "$URL" --out "submissions/_browse"

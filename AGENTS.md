@@ -39,3 +39,15 @@ Endpoint `https://api.netraruntime.com/v1` (kompatibel OpenAI), model
 `deepseek/deepseek-v4.1-flash:uncensored`, batas 30 req/menit. Pemakaian
 wajib tercatat lewat `ai_used` di `claims.json` + ringkasan di bagian
 "Metode" dossier.
+
+## Keselamatan (jangan dilanggar)
+
+Jangan pernah menjalankan crawler atau pipeline di mesin lokal. Situs judol
+membawa JS berbahaya/malware, dan satu kunjungan dari perangkat pribadi sudah
+cukup jadi masalah. Yang menyentuh domain target (`run`, `browse`, `harvest`,
+`actions --verify`, dan pembuatan kit `takedown` karena ia melakukan satu HTTP
+pasif + lookup RDAP) **hanya** lewat GitHub Actions (`workflow_dispatch` di
+`.github/workflows/collect.yml`, input `task: takedown` untuk kit), lalu hasilnya
+diambil dari artifact. Perintah lokal hanya yang tidak menyentuh jaringan:
+`validate`, `score`, `repair`, `selfcheck`, `takedown --record`.
+

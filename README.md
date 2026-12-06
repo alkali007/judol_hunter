@@ -165,6 +165,16 @@ Kalau panitia sudah memastikan aturan itu gugur: `run --no-ai-claim`.
 
 ## Otomasi (GitHub Actions)
 
+> **Aturan keras (keamanan): jangan pernah menjalankan crawler/pipeline di mesin
+> lokal.** Situs judol membawa JS berbahaya, malware, dan fingerprinting; satu
+> kunjungan dari perangkat pribadi/VPS pribadi bukan risiko yang layak diambil.
+> Semua yang **menyentuh domain target** — `run`, `browse`, `harvest`,
+> `actions --verify`, dan juga pembuatan kit `takedown` (satu HTTP pasif +
+> lookup RDAP) — dijalankan **hanya** lewat workflow_dispatch, lalu hasilnya
+> diambil dari artifact. Yang boleh lokal cuma perintah yang **tidak menyentuh
+> jaringan/target**: `validate`, `score`, `repair`, `selfcheck`, `takedown --record`.
+> Tidak ada crawl dari laptop. Titik.
+
 Workflow: `.github/workflows/collect.yml`.
 
 - **push / pull_request** → hanya *lint + selfcheck* (tanpa secret).
