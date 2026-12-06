@@ -220,7 +220,11 @@ def build_packet(workspace, seed: str, *, contact: str | None = None) -> Path:
             }
         )
 
-    # Payment-gateway rail (ACT_AD: PG suspend) from harvested payment hosts.
+    # Payment-gateway rail from harvested payment hosts. This rail is an abuse
+    # *email to the payment host's registrar*, i.e. a ticket — not a completed
+    # removal. ACT_AD is JURI-scored as "iklan dicabut / app di-remove", so
+    # claiming it here would be a false claim; ``takedown.plan`` already uses
+    # ACT_TICKET for the same rail.
     for cand in domains.get("candidates", []):
         if cand.get("role") != "payment":
             continue
@@ -233,7 +237,7 @@ def build_packet(workspace, seed: str, *, contact: str | None = None) -> Path:
         rails.append(
             {
                 "rail": "payment_gateway",
-                "item_code": "ACT_AD",
+                "item_code": "ACT_TICKET",
                 "target": f"payment gateway suspend ({host})",
                 "contact": ", ".join(abuse)
                 or f"https://{host}/ (cari support/abuse)",

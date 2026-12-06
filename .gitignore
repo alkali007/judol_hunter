@@ -36,6 +36,14 @@ submissions/**/raw/
 # Downloaded CI artifact folders (evidence; public repo -> don't commit)
 submissions/submission-*/
 
+# Adopted-artifact working copy (submissions/<seed>/): keep the small JSON
+# record, never the bulky/derived or message-carrying files.
+submissions/**/*.pdf
+submissions/**/*.eml
+submissions/**/*.bak
+submissions/**/upload/
+submissions/**/upload-prev/
+
 # Temp / cache
 *.tmp
 .cache/
