@@ -71,6 +71,22 @@ stderr — jangan kirim submission yang isinya hanya halaman tunggu. Coba
 `--headed` di mesin lokal (di runner Linux: `xvfb-run python -m app run ...`),
 atau jalankan dari IP Indonesia.
 
+### Halaman bukti (`evidence_page`)
+
+`evidence_page` adalah nomor halaman **fisik** PDF dan penentu terbesar skor: kalau
+salah, juri AI membaca halaman yang tidak berisi bukti dan item dianggap tidak ada
+(salah satu dari tiga penyebab skor 0 di playbook). ReportLab mengalirkan isi
+halaman, jadi nomor halaman tidak bisa ditebak dari urutan bagian: pipeline
+merender dossier, **membaca PDF hasilnya** (`app/dossier/measure.py`), lalu
+merender ulang sampai `claims.json` menunjuk halaman yang benar-benar dipakai.
+Blok `claims.json` di halaman 2 dirender sebagai satu blok monospace agar indentasi
+tetap sama dan tidak meluber ke halaman berikutnya.
+
+Setelah render, pipeline mencetak
+`evidence_page verified against the PDF: EVID_BASIC=hal 3, ...` (atau
+`WARNING evidence_page: ...` kalau ada yang tidak cocok). `python -m app validate`
+juga memeriksa ulang: setiap `evidence_page` harus memuat baris bukti item tersebut.
+
 ## Otomasi (GitHub Actions)
 
 Workflow: `.github/workflows/collect.yml`.

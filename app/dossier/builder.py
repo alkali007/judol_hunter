@@ -12,7 +12,7 @@ from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (
@@ -21,6 +21,7 @@ from reportlab.platypus import (
 from reportlab.platypus import (
     PageBreak,
     Paragraph,
+    Preformatted,
     SimpleDocTemplate,
     Spacer,
     Table,
@@ -35,6 +36,29 @@ class DossierPage:
     table: list[list[str]] | None = None
     notes: list[str] = field(default_factory=list)
     images: list[dict] = field(default_factory=list)  # {"path","caption"}
+    # Verbatim monospace block (e.g. the copy of claims.json). Rendered as one
+    # flowable so indentation survives and the block never spills per-line
+    # spacers onto a second page.
+    pre: str = ""
+
+
+def code_style(line_count: int) -> ParagraphStyle:
+    """Monospace style that keeps a block of ``line_count`` lines on one page."""
+    if line_count <= 62:
+        size = 7.2
+    elif line_count <= 74:
+        size = 6.6
+    else:
+        size = 6.0
+    return ParagraphStyle(
+        name="DossierCode",
+        parent=getSampleStyleSheet()["Normal"],
+        fontName="Courier",
+        fontSize=size,
+        leading=size * 1.16,
+        spaceBefore=0,
+        spaceAfter=0,
+    )
 
 
 def build_pdf(
@@ -66,6 +90,11 @@ def build_pdf(
         for line in page.body:
             story.append(Paragraph(line, styles["Normal"]))
             story.append(Spacer(1, 1.5 * mm))
+        if page.pre:
+            story.append(
+                Preformatted(page.pre, code_style(len(page.pre.splitlines())))
+            )
+            story.append(Spacer(1, 2 * mm))
         if page.table:
             table = Table(page.table, repeatRows=1)
             table.setStyle(

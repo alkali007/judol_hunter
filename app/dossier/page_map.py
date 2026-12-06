@@ -1,8 +1,14 @@
 """Map collected evidence to physical dossier pages (1-based).
 
-Page 1 is the cover, page 2 is the verbatim ``claims.json`` block, then one
-page per evidence section in a fixed order. The returned ``item_page`` dict
-is exactly what goes into ``claims.json[*].evidence_page``.
+Page 1 is the cover, page 2 (plus any continuation) is the verbatim
+``claims.json`` block, then one page per evidence section in a fixed order.
+
+``item_page`` returned here is only an **estimate**: ReportLab reflows content,
+so a block that overflows pushes every later section down a page. The page we
+cite must be measured from the produced PDF — see
+:func:`app.dossier.measure.resolve_item_pages`, which the pipeline runs before
+writing ``claims.json`` (a wrong ``evidence_page`` is one of the playbook's
+three classic zero-scoring mistakes).
 """
 
 from __future__ import annotations
@@ -37,11 +43,36 @@ SECTIONS = {
     "misc": "Bukti lain",
 }
 
+CLAIMS_TITLE = "Blok claims.json (disalin persis)"
+
+#: Monospace lines that still fit on one A4 page (see builder.code_style).
+CODE_LINES_PER_PAGE = 74
+
 
 @dataclass
 class PageAssignment:
     item_page: dict[str, int] = field(default_factory=dict)
     pages: list[DossierPage] = field(default_factory=list)
+    #: item_code -> page_key of the section it is written into.
+    item_section: dict[str, str] = field(default_factory=dict)
+    #: page_key -> 0-based index into :attr:`pages`.
+    section_index: dict[str, int] = field(default_factory=dict)
+
+
+def _claims_pages(text: str) -> list[DossierPage]:
+    """Split the verbatim ``claims.json`` block into page-sized chunks."""
+    lines = text.splitlines() or [""]
+    chunks = [
+        lines[i : i + CODE_LINES_PER_PAGE]
+        for i in range(0, len(lines), CODE_LINES_PER_PAGE)
+    ]
+    out: list[DossierPage] = []
+    for number, chunk in enumerate(chunks, 1):
+        title = CLAIMS_TITLE if number == 1 else f"{CLAIMS_TITLE} (lanjutan {number})"
+        page = DossierPage(title)
+        page.pre = "\n".join(chunk)
+        out.append(page)
+    return out
 
 
 def assign(
@@ -53,13 +84,10 @@ def assign(
     closing_lines: list[str] | None = None,
     screenshots: dict[str, list[dict]] | None = None,
 ) -> PageAssignment:
-    # page 1: cover
-    pages: list[DossierPage] = [
-        DossierPage("Sampul", body=[escape(x) for x in (cover_lines or [])])
-    ]
-    # page 2: verbatim claims.json block (filled after page numbers are known)
-    claims_index = len(pages)
-    pages.append(DossierPage("Blok claims.json (disalin persis)"))
+    cover = DossierPage("Sampul", body=[escape(x) for x in (cover_lines or [])])
+    claims_pages = (
+        _claims_pages(claims_json_text) if claims_json_text else [DossierPage(CLAIMS_TITLE)]
+    )
 
     groups: dict[str, list[Evidence]] = {}
     for ev in evidence:
@@ -69,41 +97,53 @@ def assign(
     order = [k for k in PAGE_ORDER if k in raw_keys]
     order += [k for k in dict.fromkeys(raw_keys) if k not in order]
 
-    item_page: dict[str, int] = {}
+    item_section: dict[str, str] = {}
+    section_page: dict[str, DossierPage] = {}
+    body_pages: list[DossierPage] = []
     for key in order:
         evidence_rows = groups.get(key, [])
         if evidence_rows:
-            physical_page = len(pages) + 1  # 1-based
             body: list[str] = []
             for ev in evidence_rows:
                 body.append(f"<b>{escape(ev.item_code)}</b> — {escape(ev.summary)}")
                 for k, v in ev.data.items():
                     body.append(f"{escape(str(k))}: {escape(str(v))}")
-                item_page.setdefault(ev.item_code, physical_page)
-            pages.append(DossierPage(SECTIONS.get(key, key), body=body))
+                item_section.setdefault(ev.item_code, key)
+            page = DossierPage(SECTIONS.get(key, key), body=body)
+            section_page[key] = page
+            body_pages.append(page)
         # screenshot pages go right after their section (judge reads ±1 page)
         for shot in (screenshots or {}).get(key, []):
             if shot.get("path"):
-                pages.append(
+                body_pages.append(
                     DossierPage(shot.get("title") or "Screenshot", images=[shot])
                 )
 
-    if claims_json_text:
-        pages[claims_index].body = [
-            f'<font face="Courier" size="7">{escape(line)}</font>'
-            for line in claims_json_text.splitlines()
-        ]
-
+    tail: list[DossierPage] = []
     if method_lines:
-        pages.append(
-            DossierPage("Metode", body=[escape(line) for line in method_lines])
-        )
+        tail.append(DossierPage("Metode", body=[escape(line) for line in method_lines]))
     if closing_lines:
-        pages.append(
+        tail.append(
             DossierPage(
                 "Penutup dan kontak",
                 body=[escape(line) for line in closing_lines],
             )
         )
 
-    return PageAssignment(item_page=item_page, pages=pages)
+    pages = [cover, *claims_pages, *body_pages, *tail]
+
+    item_page: dict[str, int] = {}
+    section_index: dict[str, int] = {}
+    for key, page in section_page.items():
+        index = pages.index(page)
+        section_index[key] = index
+        for code, section in item_section.items():
+            if section == key:
+                item_page.setdefault(code, index + 1)  # 1-based estimate
+
+    return PageAssignment(
+        item_page=item_page,
+        pages=pages,
+        item_section=item_section,
+        section_index=section_index,
+    )

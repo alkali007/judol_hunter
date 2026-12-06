@@ -177,6 +177,19 @@ def validate_submission(
             except Exception as exc:  # noqa: BLE001
                 issues.append(Issue("error", f"cannot read PDF: {exc}"))
 
+            # A cited page must really contain the item's evidence row, or the
+            # judge reads the wrong page and the item silently scores 0.
+            from .dossier.measure import find_claim_page_problems
+
+            cited = {item.item_code: item.evidence_page for item in sub.claims}
+            try:
+                for problem in find_claim_page_problems(path, cited):
+                    issues.append(Issue("error", f"evidence_page: {problem}"))
+            except Exception as exc:  # noqa: BLE001
+                issues.append(
+                    Issue("warning", f"cannot verify evidence pages: {exc}")
+                )
+
     return issues
 
 

@@ -20,7 +20,8 @@ from .config import Settings
 from .crawl.crawler import CrawlResult, Page, crawl
 from .crawl.page_classify import classify
 from .dossier.builder import build_pdf
-from .dossier.page_map import assign
+from .dossier.measure import check_item_pages, resolve_item_pages
+from .dossier.page_map import PageAssignment, assign
 from .models import ClaimItem, Submission
 from .netra import AI_USED
 from .score import format_score, score_submission
@@ -187,73 +188,106 @@ def run(
             }
         )
 
-    assignment = assign(evidence, screenshots=screenshots)
-    claims = [
-        ClaimItem(
-            item_code=ev.item_code,
-            evidence_page=assignment.item_page.get(ev.item_code, 3),
-            ref_id=ev.data.get("ref_id"),
-        )
-        for ev in evidence
-    ]
-
+    # Provisional page estimate; the real numbers are measured from the rendered
+    # PDF below (ReportLab reflows content, so a guess can be off).
+    item_page = assign(evidence, screenshots=screenshots).item_page
     tools = ["Playwright (Chrome headless)", "httpx", "crt.sh", "urlscan.io"]
     cluster_claim = getattr(ctx, "cluster_claim", []) or []
-
-    submission = Submission(
-        submission_id=sub_id,
-        team=team,
-        seed_domain=seed,
-        category_claim=category,
-        found_at=now,
-        claims=claims,
-        cluster_claim=cluster_claim,
-        tools_used=tools,
-        ai_used=[AI_USED],
-        contact=contact,
-    )
 
     ai_calls = 0
     if workspace.ai_usage_path.exists():
         ai_calls = sum(1 for _ in workspace.ai_usage_path.open(encoding="utf-8"))
 
-    cover_lines = [
-        f"Submission ID: {sub_id}",
-        f"Tim: {team or '-'}",
-        f"Seed domain: {seed}",
-        f"Kategori: {category}",
-        f"Waktu temuan: {now.isoformat()}",
-        f"Waktu submit: {now.isoformat()}",
-        f"Ringkasan: {len(claims)} klaim bukti untuk domain {seed}.",
-        "Klaim (item_code -> halaman): "
-        + ", ".join(f"{c.item_code}=hal {c.evidence_page}" for c in claims),
-        "Pernyataan integritas: seluruh bukti diambil dari halaman publik, "
-        "tanpa login, tanpa mengakses .git/.env/log.",
-    ]
-    method_lines = [
-        "Alat: Playwright (Chrome headless), httpx, pengumpulan otomatis.",
-        f"AI: {AI_USED}.",
-        f"Pemakaian AI: klasifikasi kategori dan ekstraksi field pembayaran; "
-        f"{ai_calls} panggilan tercatat di ai_usage.jsonl.",
-        "Semua bukti dari halaman publik; data pribadi/kredensial diredaksi.",
-        "Tools: " + ", ".join(tools),
-    ]
-    closing_lines = [
-        "Laporan ini disusun untuk pihak berwenang / penyedia layanan.",
-        f"Kontak: {contact or '-'}",
-        f"Tanggal: {now.date().isoformat()}",
-        "Bukti dapat direproduksi dari arsip di raw/ (HAR, screenshot, HTML).",
-    ]
+    def _submission_for(pages_map: dict[str, int]) -> Submission:
+        return Submission(
+            submission_id=sub_id,
+            team=team,
+            seed_domain=seed,
+            category_claim=category,
+            found_at=now,
+            claims=[
+                ClaimItem(
+                    item_code=ev.item_code,
+                    evidence_page=pages_map.get(ev.item_code, 2),
+                    ref_id=ev.data.get("ref_id"),
+                )
+                for ev in evidence
+            ],
+            cluster_claim=cluster_claim,
+            tools_used=tools,
+            ai_used=[AI_USED],
+            contact=contact,
+        )
 
-    assignment = assign(
-        evidence,
-        cover_lines=cover_lines,
-        claims_json_text=submission.model_dump_json(indent=2, exclude_none=True),
-        method_lines=method_lines,
-        closing_lines=closing_lines,
-        screenshots=screenshots,
-    )
-    build_pdf(workspace.dossier_path, assignment.pages)
+    def _render(sub: Submission) -> PageAssignment:
+        claim_pages = ", ".join(
+            f"{c.item_code}=hal {c.evidence_page}" for c in sub.claims
+        )
+        cover_lines = [
+            f"Submission ID: {sub_id}",
+            f"Tim: {team or '-'}",
+            f"Seed domain: {seed}",
+            f"Kategori: {category}",
+            f"Waktu temuan: {now.isoformat()}",
+            f"Waktu submit: {now.isoformat()}",
+            f"Ringkasan: {len(sub.claims)} klaim bukti untuk domain {seed}.",
+            "Klaim (item_code -> halaman): " + claim_pages,
+            "Pernyataan integritas: seluruh bukti diambil dari halaman publik, "
+            "tanpa login, tanpa mengakses .git/.env/log.",
+        ]
+        method_lines = [
+            "Alat: Playwright (Chrome headless), httpx, pengumpulan otomatis.",
+            f"AI: {AI_USED}.",
+            f"Pemakaian AI: klasifikasi kategori dan ekstraksi field pembayaran; "
+            f"{ai_calls} panggilan tercatat di ai_usage.jsonl.",
+            "Semua bukti dari halaman publik; data pribadi/kredensial diredaksi.",
+            "Tools: " + ", ".join(tools),
+        ]
+        closing_lines = [
+            "Laporan ini disusun untuk pihak berwenang / penyedia layanan.",
+            f"Kontak: {contact or '-'}",
+            f"Tanggal: {now.date().isoformat()}",
+            "Bukti dapat direproduksi dari arsip di raw/ (HAR, screenshot, HTML).",
+        ]
+        page_assignment = assign(
+            evidence,
+            cover_lines=cover_lines,
+            claims_json_text=sub.model_dump_json(indent=2, exclude_none=True),
+            method_lines=method_lines,
+            closing_lines=closing_lines,
+            screenshots=screenshots,
+        )
+        build_pdf(workspace.dossier_path, page_assignment.pages)
+        return page_assignment
+
+    # Render, measure the real pages from the produced PDF, and re-render until
+    # every cited page is the physical page ReportLab actually used.
+    submission = _submission_for(dict(item_page))
+    for _ in range(3):
+        assignment = _render(submission)
+        measured = resolve_item_pages(workspace.dossier_path, assignment)
+        cited = {c.item_code: c.evidence_page for c in submission.claims}
+        unresolved = [ev.item_code for ev in evidence if ev.item_code not in measured]
+        if unresolved:
+            print(
+                "      warning: no dossier section located for: "
+                + ", ".join(unresolved)
+            )
+        if not unresolved and all(cited[code] == page for code, page in measured.items()):
+            break
+        item_page = {**item_page, **measured}
+        submission = _submission_for(item_page)
+
+    cited = {c.item_code: c.evidence_page for c in submission.claims}
+    page_problems = check_item_pages(workspace.dossier_path, assignment, cited)
+    for problem in page_problems:
+        print(f"      WARNING evidence_page: {problem}")
+    if not page_problems:
+        print(
+            "      evidence_page verified against the PDF: "
+            + ", ".join(f"{code}=hal {page}" for code, page in cited.items())
+        )
+
     workspace.save_claims(submission)
     print(f"      wrote {workspace.claims_path}")
     print(f"      wrote {workspace.dossier_path}")
