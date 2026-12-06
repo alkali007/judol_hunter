@@ -32,6 +32,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         team=args.team,
         contact=args.contact,
         submission_id=args.submission_id,
+        solve_cf=not args.no_solve_cf,
+        headless=not args.headed,
     )
 
 
@@ -133,7 +135,12 @@ def cmd_browse(args: argparse.Namespace) -> int:
     out_dir = Path(out_dir)
 
     result = capture(
-        args.url, out_dir=out_dir, mobile=args.mobile, channel=args.channel
+        args.url,
+        out_dir=out_dir,
+        mobile=args.mobile,
+        channel=args.channel,
+        solve_cf=not args.no_solve_cf,
+        headless=not args.headed,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     payload = result.to_dict()
@@ -161,8 +168,10 @@ def cmd_browse(args: argparse.Namespace) -> int:
     print(format_summary(harvested))
     if result.cloudflare:
         print(
-            "NOTE: Cloudflare challenge detected; headless Chrome may be blocked. "
-            "Try a self-hosted Indonesian runner.",
+            "NOTE: Cloudflare challenge still present after Tab x2 + Space. "
+            "Retry with --headed (visible Chrome; Turnstile rejects headless most "
+            "of the time) on a self-hosted Indonesian runner, or pass --no-solve-cf "
+            "to inspect the raw interstitial.",
             file=sys.stderr,
         )
     return 0
@@ -255,6 +264,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 0 instead of 2 when no evidence is collected yet",
     )
+    run.add_argument(
+        "--no-solve-cf",
+        action="store_true",
+        help="do not attempt to clear a Cloudflare challenge (Tab x2 + Space)",
+    )
+    run.add_argument(
+        "--headed",
+        action="store_true",
+        help="show the browser window (Turnstile often rejects headless Chrome)",
+    )
     run.add_argument("--team", help="team name (written to claims + cover)")
     run.add_argument("--contact", help="contact email/phone (written to claims + closing)")
     run.add_argument("--submission-id", help="submission id (auto-generated if omitted)")
@@ -286,6 +305,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--channel",
         default="chrome",
         help="browser channel: 'chrome' (real Google Chrome, default) or 'chromium'",
+    )
+    browse.add_argument(
+        "--no-solve-cf",
+        action="store_true",
+        help="do not attempt to clear a Cloudflare challenge (Tab x2 + Space)",
+    )
+    browse.add_argument(
+        "--headed",
+        action="store_true",
+        help="show the browser window (Turnstile often rejects headless Chrome)",
     )
     browse.set_defaults(func=cmd_browse)
 

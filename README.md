@@ -48,10 +48,28 @@ python -m app takedown --seed <domain> --contact you@example.com  # .eml + form 
 python -m app takedown --seed <domain> --record ACT_TICKET --ref <nomor>
 python -m app takedown --seed <domain> --finalize  # embed ACT_* lalu perbarui upload/
 python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
+python -m app browse --url <url> --headed       # tampilkan jendela Chrome (Turnstile sering menolak mode headless)
+python -m app browse --url <url> --no-solve-cf  # jangan coba lewati challenge Cloudflare (lihat tampilan mentah)
 python -m app harvest --html page.html --har capture.har   # daftar domain operator kandidat
 python -m app validate --seed <domain>
 python -m app score --claims submissions/<domain>/claims.json
 ```
+
+### Cloudflare ("Just a moment... / Tunggu sebentar...")
+
+Banyak situs judol dilindungi challenge Cloudflare, sehingga crawler statis hanya
+mendapat HTTP 403 + halaman tunggu. Mode `--browser` sekarang otomatis:
+
+1. menunggu halaman challenge selesai dimuat,
+2. menekan **Tab, Tab** sampai fokus masuk ke checkbox Turnstile,
+3. menekan **Space** (lalu Enter) untuk mencentang "Verify you are human",
+4. menunggu sampai halaman asli dimuat, baru mengambil bukti.
+
+Kalau challenge tetap tidak tembus, `browser.json` menandai `"cloudflare": true`
+(kalau berhasil: `"challenge_solved": true`) dan pipeline menulis peringatan ke
+stderr — jangan kirim submission yang isinya hanya halaman tunggu. Coba
+`--headed` di mesin lokal (di runner Linux: `xvfb-run python -m app run ...`),
+atau jalankan dari IP Indonesia.
 
 ## Otomasi (GitHub Actions)
 

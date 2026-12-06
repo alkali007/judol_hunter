@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -48,6 +49,8 @@ def run(
     team: str | None = None,
     contact: str | None = None,
     submission_id: str | None = None,
+    solve_cf: bool = True,
+    headless: bool = True,
 ) -> int:
     settings = settings or Settings.from_env()
     workspace = Workspace(seed, settings.submissions_dir).ensure()
@@ -61,7 +64,12 @@ def run(
         print("[2/7] capturing with real Chrome (homepage + deposit) ...")
         from .crawl.browser import capture_site
 
-        site = capture_site(f"https://{seed}", out_dir=workspace.raw)
+        site = capture_site(
+            f"https://{seed}",
+            out_dir=workspace.raw,
+            solve_cf=solve_cf,
+            headless=headless,
+        )
         captured = site.result
         deposit_shot = site.deposit_screenshot
         (workspace.base / "browser.json").write_text(
@@ -71,8 +79,19 @@ def run(
         print(
             f"      final: {captured.final_url} "
             f"(status {captured.status}, cloudflare={captured.cloudflare}, "
+            f"solved={captured.challenge_solved}, "
             f"browser={captured.browser_channel})"
         )
+        if captured.challenge_solved:
+            print("      Cloudflare challenge cleared (Tab x2 + Space).")
+        if captured.cloudflare:
+            print(
+                "      ! still behind a Cloudflare challenge after Tab x2 + Space — "
+                "evidence may only reflect the interstitial. Re-run with --headed "
+                "(Turnstile rejects headless Chrome most of the time) from an "
+                "Indonesian IP before submitting.",
+                file=sys.stderr,
+            )
         for hop in captured.redirects:
             print(f"        -> {hop}")
         for page in site.pages:

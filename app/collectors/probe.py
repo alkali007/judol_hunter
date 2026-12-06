@@ -69,7 +69,14 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
         ip = ""
 
     headers, http_status, _ = _headers(final_url)
-    if http_status:
+    # A plain httpx request is bot-blocked by Cloudflare on most judol sites
+    # (403 + server: cloudflare) even when the real browser rendered the page
+    # fine. Keep the browser's status in that case and only fall back to the
+    # static probe when we have nothing better.
+    cf_blocked = http_status in (403, 503) and "cloudflare" in headers.get(
+        "server", ""
+    ).lower()
+    if http_status and not (status and cf_blocked):
         status = http_status
     server = headers.get("server", "")
     cf_ray = headers.get("cf-ray", "")

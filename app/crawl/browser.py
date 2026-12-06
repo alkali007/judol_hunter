@@ -39,6 +39,9 @@ _CF_MARKERS = (
     "cf_chl",
     "__cf_chl",
     "checking your browser",
+    "enable javascript and cookies to continue",
+    "verifying you are human",
+    "verify you are human",
 )
 
 
@@ -63,6 +66,7 @@ class BrowserResult:
     title: str = ""
     html: str = ""
     cloudflare: bool = False
+    challenge_solved: bool = False
     browser_channel: str = ""
     har_path: str | None = None
     screenshot_path: str | None = None
@@ -80,6 +84,7 @@ class BrowserResult:
             "status": self.status,
             "title": self.title,
             "cloudflare": self.cloudflare,
+            "challenge_solved": self.challenge_solved,
             "browser_channel": self.browser_channel,
             "har_path": self.har_path,
             "screenshot_path": self.screenshot_path,
@@ -134,6 +139,194 @@ def _unique(items: list[str]) -> list[str]:
     return out
 
 
+# --- Cloudflare "Just a moment... / Tunggu sebentar..." handling -------------
+# The Turnstile widget lives in a cross-origin iframe, so a mouse click from page
+# JS cannot reach the checkbox. Keyboard navigation does: let the page load,
+# press Tab until focus lands on the widget, then Space to tick "Verify you are
+# human" and wait for Cloudflare to reload the real page.
+_CF_CHALLENGE_URL_MARKERS = ("cf_chl", "challenge-platform", "/cdn-cgi/challenge")
+
+
+def _is_challenge_url(url: str) -> bool:
+    return any(marker in (url or "") for marker in _CF_CHALLENGE_URL_MARKERS)
+
+
+def _page_looks_challenged(page) -> bool:
+    """True while the current document is still the Cloudflare interstitial."""
+    try:
+        current = page.url
+    except Exception:  # noqa: BLE001
+        current = ""
+    try:
+        title = page.title()
+    except Exception:  # noqa: BLE001
+        title = ""
+    try:
+        html = page.content()[:200000]
+    except Exception:  # noqa: BLE001
+        html = ""
+    if _is_challenge_url(current):
+        return True
+    if _looks_cloudflare(title, html):
+        return not _has_real_content(html)
+    return False
+
+
+def _has_real_content(html: str) -> bool:
+    """A cleared challenge has a real document (nav/main/body content), not just
+    the spinner/snippet Cloudflare injects into the interstitial."""
+    low = (html or "").lower()
+    if any(tag in low for tag in ("<nav", "<main", "<article", "<footer", "<form")):
+        return True
+    return len(low) > 20000 and "challenge-platform" not in low[:5000]
+
+
+def _focused_is_cf_widget(page) -> bool:
+    """True when the focused element is the Turnstile iframe/checkbox."""
+    try:
+        return bool(
+            page.evaluate(
+                """() => {
+                    const a = document.activeElement;
+                    if (!a) return false;
+                    const src = (a.src || '') + '';
+                    if (a.tagName === 'IFRAME' && src.includes('challenges.cloudflare.com')) return true;
+                    const id = (a.id || '').toLowerCase();
+                    const cls = (a.className || '') + '';
+                    return id.includes('cf-chl-widget') || cls.includes('cf-turnstile');
+                }"""
+            )
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _click_turnstile(page) -> bool:
+    """Last resort: click the checkbox inside the cross-origin Turnstile frame.
+
+    Playwright can drive cross-origin frames (unlike page JS), so this works on
+    builds where the keyboard never lands on the widget.
+    """
+    selectors = (
+        "iframe[src*='challenges.cloudflare.com']",
+        "iframe[title*='challenge' i]",
+        "iframe[title*='verify' i]",
+    )
+    for sel in selectors:
+        try:
+            frame = page.frame_locator(sel).first
+            for inner in ("input[type='checkbox']", "#challenge-stage", "body"):
+                try:
+                    frame.locator(inner).first.click(timeout=2500)
+                    return True
+                except Exception:  # noqa: BLE001
+                    continue
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def solve_cloudflare_challenge(
+    page,
+    *,
+    tab_presses: int = 2,
+    max_tabs: int = 14,
+    load_wait_ms: int = 8000,
+    solve_timeout_ms: int = 30000,
+) -> bool:
+    """Clear a Cloudflare Turnstile/interstitial via keyboard only.
+
+    Sequence (as observed on real judol sites): let the challenge page finish
+    loading -> Tab twice to focus the Turnstile checkbox -> Space to tick it ->
+    wait until Cloudflare reloads the real page.
+
+    Tab order differs per site (a footer link can steal focus), so after the
+    scripted Tab x2 the widget is located by focus inspection, and a direct
+    click inside the Turnstile frame is used as a last resort.
+
+    Returns ``True`` when the page is no longer challenged. Never raises.
+    """
+    if not _page_looks_challenged(page):
+        return True
+
+    # 1) let the interstitial settle so the widget is actually focusable
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=load_wait_ms)
+    except Exception:  # noqa: BLE001
+        pass
+    page.wait_for_timeout(load_wait_ms // 2)
+    try:
+        page.wait_for_selector(
+            "iframe[src*='challenges.cloudflare.com'], "
+            "#challenge-form, #challenge-stage, .cf-turnstile",
+            timeout=load_wait_ms,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+    solved = False
+    for attempt in range(2):  # a second pass covers a re-served widget
+        try:
+            page.bring_to_front()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            page.click("body")
+        except Exception:  # noqa: BLE001
+            pass
+        page.wait_for_timeout(400)
+
+        # 2) Tab to the Turnstile checkbox (Tab, Tab as observed).
+        tabs = 0
+        for _ in range(max(1, tab_presses)):
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(250)
+            tabs += 1
+        if not _focused_is_cf_widget(page):
+            # this site's tab order differs: walk focus until the widget is hit
+            for _ in range(max(0, max_tabs - tabs)):
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(200)
+                if _focused_is_cf_widget(page):
+                    break
+
+        # 3) Space ticks "Verify you are human"; Enter submits the interstitial.
+        page.keyboard.press("Space")
+        page.wait_for_timeout(600)
+        page.keyboard.press("Enter")
+
+        # 4) wait for the challenge to clear and the real document to load
+        waited = 0
+        while waited < solve_timeout_ms // 2:
+            page.wait_for_timeout(1000)
+            waited += 1000
+            if not _page_looks_challenged(page):
+                solved = True
+                break
+        if solved:
+            break
+
+        # 5) keyboard did not land -> click inside the Turnstile frame instead
+        if attempt == 0 and _click_turnstile(page):
+            waited = 0
+            while waited < solve_timeout_ms:
+                page.wait_for_timeout(1000)
+                waited += 1000
+                if not _page_looks_challenged(page):
+                    solved = True
+                    break
+            if solved:
+                break
+
+    # 6) let the real page finish loading (JS-heavy gambling front-ends)
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:  # noqa: BLE001
+        pass
+    page.wait_for_timeout(1500)
+    return solved
+
+
 def capture(
     url: str,
     *,
@@ -147,6 +340,7 @@ def capture(
     headless: bool = True,
     nav_timeout_ms: int = 45000,
     settle_ms: int = 3000,
+    solve_cf: bool = True,
 ) -> BrowserResult:
     """Navigate ``url`` in real Chrome, capture redirects + HAR + screenshot."""
     try:
@@ -168,6 +362,7 @@ def capture(
     title = ""
     html = ""
     final_url = url
+    cf_solved = False
 
     with sync_playwright() as pw:
         launch_args = (
@@ -239,6 +434,26 @@ def capture(
         except PlaywrightTimeout:
             pass
 
+        if solve_cf and _page_looks_challenged(page):
+            # Cloudflare interstitial: let it load, Tab x2 -> Space, wait for the
+            # real page. Reload once afterwards so the capture reflects the real
+            # document (status 200) rather than the 403 of the interstitial.
+            cf_solved = solve_cloudflare_challenge(page)
+            if cf_solved:
+                try:
+                    resp_after = page.reload(
+                        wait_until="domcontentloaded", timeout=nav_timeout_ms
+                    )
+                    if resp_after is not None:
+                        status = resp_after.status
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=settle_ms)
+                    except PlaywrightTimeout:
+                        pass
+                    page.wait_for_timeout(1200)
+                except Exception:  # noqa: BLE001
+                    pass
+
         final_url = page.url
         try:
             html = page.content()
@@ -261,10 +476,9 @@ def capture(
 
     server_redirects = _har_redirects(har_path)
     redirects = _unique([url] + server_redirects + navigations + [final_url])
-    challenge_seen = any(
-        "cf_chl" in (hop or "") or "challenge-platform" in (hop or "")
-        for hop in redirects
-    )
+    # ``cloudflare`` reflects the FINAL document: a cleared challenge is no
+    # longer a blocker, so only an unrendered interstitial sets it.
+    still_challenged = _looks_cloudflare(title, html) and not _has_real_content(html)
 
     return BrowserResult(
         requested_url=url,
@@ -273,7 +487,8 @@ def capture(
         status=status,
         title=title,
         html=html,
-        cloudflare=_looks_cloudflare(title, html) or challenge_seen,
+        cloudflare=still_challenged,
+        challenge_solved=cf_solved,
         browser_channel=used_channel,
         har_path=str(har_path) if har_path.exists() else None,
         screenshot_path=(
@@ -298,12 +513,17 @@ def capture_site(
     nav_timeout_ms: int = 45000,
     settle_ms: int = 3000,
     max_deposit_pages: int = 2,
+    solve_cf: bool = True,
 ) -> SiteCapture:
     """Capture the seed homepage AND the public deposit page(s)/modal.
 
     The deposit section is where bank/e-wallet/QRIS/VA numbers usually live;
     many sites render it via JS or a modal, so we click/navigate to it and
     capture the resulting DOM into ``pages`` so collectors can parse it.
+
+    If the site answers with a Cloudflare interstitial ("Just a moment..."),
+    ``solve_cloudflare_challenge`` lets it load, presses Tab twice + Space, and
+    waits for the real page before any evidence is captured.
     """
     try:
         from playwright.sync_api import sync_playwright
@@ -325,6 +545,7 @@ def capture_site(
     deposit_shot: str | None = None
     home_navs: list[str] = [url]
     used_channel = channel or "chromium"
+    cf_solved = False
 
     with sync_playwright() as pw:
         launch_args = (
@@ -383,6 +604,25 @@ def capture_site(
             page.wait_for_timeout(1500)
         except PlaywrightTimeout:
             pass
+
+        if solve_cf and _page_looks_challenged(page):
+            # Let the Cloudflare challenge load, Tab x2 -> Space, then wait for
+            # the real page to replace the interstitial before capturing.
+            cf_solved = solve_cloudflare_challenge(page)
+            if cf_solved:
+                try:
+                    resp_after = page.goto(
+                        page.url, wait_until="domcontentloaded", timeout=nav_timeout_ms
+                    )
+                    if resp_after is not None and resp_after.status:
+                        status = resp_after.status
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=settle_ms)
+                    except PlaywrightTimeout:
+                        pass
+                    page.wait_for_timeout(1500)
+                except Exception:  # noqa: BLE001
+                    pass
 
         final_url = page.url
         try:
@@ -449,6 +689,9 @@ def capture_site(
         for idx, dep in enumerate(dep_urls[:max_deposit_pages], start=1):
             try:
                 page.goto(dep, wait_until="domcontentloaded", timeout=nav_timeout_ms)
+                if solve_cf and _page_looks_challenged(page):
+                    # deposit pages are protected by the same rule set
+                    solve_cloudflare_challenge(page)
                 try:
                     page.wait_for_load_state("networkidle", timeout=settle_ms)
                 except PlaywrightTimeout:
@@ -490,10 +733,7 @@ def capture_site(
 
     server_redirects = _har_redirects(har_path)
     redirects = _unique([url] + server_redirects + home_navs + [final_url])
-    challenge_seen = any(
-        "cf_chl" in (hop or "") or "challenge-platform" in (hop or "")
-        for hop in redirects
-    )
+    still_challenged = _looks_cloudflare(title, html) and not _has_real_content(html)
 
     result = BrowserResult(
         requested_url=url,
@@ -502,7 +742,8 @@ def capture_site(
         status=status,
         title=title,
         html=html,
-        cloudflare=_looks_cloudflare(title, html) or challenge_seen,
+        cloudflare=still_challenged,
+        challenge_solved=cf_solved,
         browser_channel=used_channel,
         har_path=str(har_path) if har_path.exists() else None,
         screenshot_path=(
