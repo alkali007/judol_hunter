@@ -224,7 +224,11 @@ def capture(
         browser.close()
 
     server_redirects = _har_redirects(har_path)
-    redirects = _unique(server_redirects + navigations + [final_url])
+    redirects = _unique([url] + server_redirects + navigations + [final_url])
+    challenge_seen = any(
+        "cf_chl" in (hop or "") or "challenge-platform" in (hop or "")
+        for hop in redirects
+    )
 
     return BrowserResult(
         requested_url=url,
@@ -233,7 +237,7 @@ def capture(
         status=status,
         title=title,
         html=html,
-        cloudflare=_looks_cloudflare(title, html),
+        cloudflare=_looks_cloudflare(title, html) or challenge_seen,
         browser_channel=used_channel,
         har_path=str(har_path) if har_path.exists() else None,
         screenshot_path=(

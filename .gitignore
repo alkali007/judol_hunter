@@ -33,6 +33,9 @@ node_modules/
 submissions/**/raw/
 *.har
 
+# Downloaded CI artifact folders (evidence; public repo -> don't commit)
+submissions/submission-*/
+
 # Temp / cache
 *.tmp
 .cache/

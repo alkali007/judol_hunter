@@ -53,7 +53,13 @@ _DENY_SUFFIX = (
     ".google.com", ".googleapis.com", ".gstatic.com", ".google-analytics.com",
     ".googletagmanager.com", ".doubleclick.net", ".cloudflare.com",
     ".facebook.com", ".fbcdn.net", ".amazonaws.com", ".akamaihd.net",
-    ".ampproject.org", ".gstatic.cn", ".mxpnl.com",
+    ".ampproject.org", ".gstatic.cn", ".mxpnl.com", ".cloudflareinsights.com",
+)
+
+# Payment / wallet infrastructure (useful for PAY_* leads, not the operator).
+_PAY_HINTS = (
+    "bayar", "payment", "pay", "wallet", "dompet", "tripay", "midtrans",
+    "xendit", "duitku", "qris",
 )
 
 # Hosts whose URL path looks like static media -> asset/CDN, not operator.
@@ -80,7 +86,7 @@ _BRAND_STOP = {
     "alternatif", "terbaru", "terbaik", "hari", "jackpot", "rtp", "pasti",
 }
 
-_ROLE_RANK = {"operator": 2, "unknown": 1, "asset": 0}
+_ROLE_RANK = {"operator": 3, "payment": 2, "unknown": 1, "asset": 0}
 
 
 @dataclass
@@ -245,10 +251,13 @@ def harvest_domains(
 
     for cand in agg.values():
         cand.likely = _is_likely(cand.host, brand)
+        is_pay = any(h in cand.host for h in _PAY_HINTS if len(h) >= 3)
         if cand.refs and cand.image_hits >= max(2, int(cand.refs * 0.6)):
             cand.role = "asset"
         elif cand.likely:
             cand.role = "operator"
+        elif is_pay:
+            cand.role = "payment"
         else:
             cand.role = "unknown"
 
@@ -265,7 +274,7 @@ def format_summary(result: HarvestResult, *, limit: int = 12) -> str:
         return "no candidate operator domains found"
     lines = []
     for cand in result.candidates[:limit]:
-        flag = "*" if cand.role == "operator" else " "
+        flag = "*" if cand.role == "operator" else ("$" if cand.role == "payment" else " ")
         lines.append(
             f" {flag} {cand.host:<28} role={cand.role:<8} refs={cand.refs:<3} "
             f"[{','.join(sorted(cand.sources))}]"
