@@ -39,7 +39,8 @@ TIDAK diterima — hanya bukti dari halaman publik.
 pip install -r requirements.txt
 python -m app selfcheck                         # sanity: contoh panitia lolos + skor 20
 python -m app run --seed <domain> --category judol
-python -m app run --seed <domain> --browser     # pakai Chrome asli (Playwright)
+python -m app run --seed <domain> --browser --team "Tim X" --contact you@example.com
+# -> submissions/<domain>/upload/claims.json + dossier.pdf  (siap upload)
 python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
 python -m app harvest --html page.html --har capture.har   # daftar domain operator kandidat
 python -m app validate --seed <domain>
@@ -54,8 +55,9 @@ Workflow: `.github/workflows/collect.yml`.
 - **workflow_dispatch** (manual, dari tab Actions):
   - isi `url` → buka di **Chrome asli** (Playwright), ikuti redirect cloaking,
     simpan HAR + screenshot (`browse`).
-  - atau isi `seed` → jalankan pipeline untuk domain itu (centang `browser`
-    untuk pakai Chrome asli).
+  - atau isi `seed` → pipeline otomatis: capture homepage + deposit, jalankan
+    semua collector, susun dossier + claims. Opsional isi `team` + `contact`.
+    File siap upload ada di artifact: `upload/claims.json` + `upload/dossier.pdf`.
 - `ubuntu-latest` sudah punya **Google Chrome**; Playwright memakainya via
   `channel="chrome"` (bukan Chromium bawaan).
 - Set `NETRA_API_KEY` di **Settings → Secrets and variables → Actions**.

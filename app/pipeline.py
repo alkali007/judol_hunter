@@ -1,20 +1,22 @@
 """End-to-end orchestration for a single seed domain.
 
-Stages: workspace -> crawl public pages -> collectors -> assemble dossier ->
-write claims.json -> validate -> score. Collectors and discovery are stubs
-right now, so ``run`` will stop after crawling until they are implemented.
+Flow: workspace -> real-Chrome capture (homepage + deposit) -> collectors ->
+assemble dossier (cover, claims, evidence, method, closing) + claims.json ->
+validate -> score -> copy to an upload-ready ``upload/`` folder.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
+import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from .collectors import run_all
 from .collectors.context import CollectorContext
 from .config import Settings
-from .crawl.crawler import crawl
+from .crawl.crawler import CrawlResult, Page, crawl
 from .crawl.page_classify import classify
 from .dossier.builder import build_pdf
 from .dossier.page_map import assign
@@ -43,37 +45,53 @@ def run(
     do_crawl: bool = True,
     use_browser: bool = False,
     allow_empty: bool = False,
+    team: str | None = None,
+    contact: str | None = None,
+    submission_id: str | None = None,
 ) -> int:
     settings = settings or Settings.from_env()
     workspace = Workspace(seed, settings.submissions_dir).ensure()
-    print(f"[1/6] workspace: {workspace.base}")
+    print(f"[1/7] workspace: {workspace.base}")
 
+    captured = None
     result = None
-    if use_browser:
-        print("[2/6] capturing with real Chrome (Playwright) ...")
-        from .crawl.browser import capture
-        from .crawl.crawler import CrawlResult, Page
 
-        captured = capture(f"https://{seed}", out_dir=workspace.raw)
+    if use_browser:
+        print("[2/7] capturing with real Chrome (homepage + deposit) ...")
+        from .crawl.browser import capture_site
+
+        site = capture_site(f"https://{seed}", out_dir=workspace.raw)
+        captured = site.result
         (workspace.base / "browser.json").write_text(
             json.dumps(captured.to_dict(), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         print(
             f"      final: {captured.final_url} "
-            f"(status {captured.status}, cloudflare={captured.cloudflare})"
+            f"(status {captured.status}, cloudflare={captured.cloudflare}, "
+            f"browser={captured.browser_channel})"
         )
         for hop in captured.redirects:
             print(f"        -> {hop}")
-        target = captured.final_host.removeprefix("www.")
-        if target and target != seed.removeprefix("www."):
-            print(f"      ⚠ cloaked to host: {captured.final_host}")
-        workspace.save_raw(_safe_name(captured.requested_url) + ".html", captured.html)
+        for page in site.pages:
+            print(f"      [{page['kind']:<12}] {page['url']}")
+            workspace.save_raw(
+                _safe_name(page["url"]) + f"_{page['kind']}.html", page["html"]
+            )
 
+        result = CrawlResult()
+        for page in site.pages:
+            result.pages[page["url"]] = Page(
+                page["url"], captured.status, page["html"], {}
+            )
+
+        combined = "\n".join(
+            dict.fromkeys(page["html"] for page in site.pages if page["html"])
+        )
         from .crawl.harvest import format_summary, harvest_domains
 
         harvested = harvest_domains(
-            captured.html,
+            combined,
             base_url=captured.final_url,
             title=captured.title,
             primary_host=captured.final_host,
@@ -87,16 +105,8 @@ def run(
             print("      candidate operator domains:")
             print(format_summary(harvested))
 
-        result = CrawlResult()
-        result.pages[captured.requested_url] = Page(
-            captured.requested_url, captured.status, captured.html, {}
-        )
-        if captured.final_url != captured.requested_url:
-            result.pages[captured.final_url] = Page(
-                captured.final_url, captured.status, captured.html, {}
-            )
     elif do_crawl:
-        print(f"[2/6] crawling https://{seed} (depth={depth}, max={max_pages}) ...")
+        print(f"[2/7] crawling https://{seed} (depth={depth}, max={max_pages}) ...")
         result = crawl(f"https://{seed}", max_depth=depth, max_pages=max_pages)
         if not result.pages:
             print("      no pages fetched over https, trying http ...")
@@ -106,9 +116,9 @@ def run(
             print(f"      [{bucket:<8}] {page.status} {url}")
             workspace.save_raw(_safe_name(url) + ".html", page.html)
     else:
-        print("[2/6] crawl skipped (--no-crawl)")
+        print("[2/7] crawl skipped (--no-crawl)")
 
-    print("[3/6] running collectors ...")
+    print("[3/7] running collectors ...")
     from .netra import NetraClient
 
     netra = NetraClient(settings) if settings.netra_api_key else None
@@ -118,6 +128,7 @@ def run(
         settings=settings,
         workspace=workspace,
         netra=netra,
+        browser=captured,
     )
     try:
         evidence = run_all(ctx) if result is not None else []
@@ -126,13 +137,16 @@ def run(
             netra.close()
 
     if not evidence:
-        print("      no evidence yet — collectors + discovery are stubs.")
+        print("      no evidence collected (site blocked, empty, or collectors found nothing).")
         print("      raw pages (if any) saved under:", workspace.raw)
         return 0 if allow_empty else 2
     workspace.save_evidence(evidence)
-    print(f"      collected {len(evidence)} evidence item(s)")
+    print(f"      collected {len(evidence)} evidence item(s): " + ", ".join(e.item_code for e in evidence))
 
-    print("[4/6] assembling dossier + claims.json ...")
+    print("[4/7] assembling dossier + claims.json ...")
+    now = datetime.now(WIB)
+    sub_id = submission_id or ("SUB-" + uuid.uuid4().hex[:8].upper())
+
     assignment = assign(evidence)
     claims = [
         ClaimItem(
@@ -142,23 +156,75 @@ def run(
         )
         for ev in evidence
     ]
+
+    tools = ["Playwright (Chrome headless)", "httpx", "crt.sh", "urlscan.io"]
+    cluster_claim = getattr(ctx, "cluster_claim", []) or []
+
     submission = Submission(
+        submission_id=sub_id,
+        team=team,
         seed_domain=seed,
         category_claim=category,
-        found_at=datetime.now(WIB),
+        found_at=now,
         claims=claims,
+        cluster_claim=cluster_claim,
+        tools_used=tools,
         ai_used=[AI_USED],
+        contact=contact,
     )
+
+    ai_calls = 0
+    if workspace.ai_usage_path.exists():
+        ai_calls = sum(1 for _ in workspace.ai_usage_path.open(encoding="utf-8"))
+
+    cover_lines = [
+        f"Submission ID: {sub_id}",
+        f"Tim: {team or '-'}",
+        f"Seed domain: {seed}",
+        f"Kategori: {category}",
+        f"Waktu temuan: {now.isoformat()}",
+        f"Waktu submit: {now.isoformat()}",
+        f"Ringkasan: {len(claims)} klaim bukti untuk domain {seed}.",
+        "Klaim (item_code -> halaman): "
+        + ", ".join(f"{c.item_code}=hal {c.evidence_page}" for c in claims),
+        "Pernyataan integritas: seluruh bukti diambil dari halaman publik, "
+        "tanpa login, tanpa mengakses .git/.env/log.",
+    ]
+    method_lines = [
+        "Alat: Playwright (Chrome headless), httpx, pengumpulan otomatis.",
+        f"AI: {AI_USED}.",
+        f"Pemakaian AI: klasifikasi kategori dan ekstraksi field pembayaran; "
+        f"{ai_calls} panggilan tercatat di ai_usage.jsonl.",
+        "Semua bukti dari halaman publik; data pribadi/kredensial diredaksi.",
+        "Tools: " + ", ".join(tools),
+    ]
+    closing_lines = [
+        "Laporan ini disusun untuk pihak berwenang / penyedia layanan.",
+        f"Kontak: {contact or '-'}",
+        f"Tanggal: {now.date().isoformat()}",
+        "Bukti dapat direproduksi dari arsip di raw/ (HAR, screenshot, HTML).",
+    ]
+
     assignment = assign(
         evidence,
+        cover_lines=cover_lines,
         claims_json_text=submission.model_dump_json(indent=2, exclude_none=True),
+        method_lines=method_lines,
+        closing_lines=closing_lines,
     )
     build_pdf(workspace.dossier_path, assignment.pages)
     workspace.save_claims(submission)
     print(f"      wrote {workspace.claims_path}")
     print(f"      wrote {workspace.dossier_path}")
 
-    print("[5/6] validating ...")
+    print("[5/7] preparing upload folder ...")
+    upload = workspace.base / "upload"
+    upload.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(workspace.claims_path, upload / "claims.json")
+    shutil.copy2(workspace.dossier_path, upload / "dossier.pdf")
+    print(f"      upload files: {upload}")
+
+    print("[6/7] validating ...")
     issues = validate_submission(
         submission,
         pdf_path=workspace.dossier_path,
@@ -166,6 +232,10 @@ def run(
     )
     print(format_issues(issues))
 
-    print("[6/6] projected score ...")
+    print("[7/7] projected score ...")
     print(format_score(score_submission(submission)))
+
+    print("\nSiap upload (2 file):")
+    print(f"  - {upload / 'claims.json'}")
+    print(f"  - {upload / 'dossier.pdf'}")
     return 1 if has_errors(issues) else 0

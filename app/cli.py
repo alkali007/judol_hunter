@@ -29,6 +29,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         do_crawl=not args.no_crawl,
         use_browser=args.browser,
         allow_empty=args.allow_empty,
+        team=args.team,
+        contact=args.contact,
+        submission_id=args.submission_id,
     )
 
 
@@ -204,6 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 0 instead of 2 when no evidence is collected yet",
     )
+    run.add_argument("--team", help="team name (written to claims + cover)")
+    run.add_argument("--contact", help="contact email/phone (written to claims + closing)")
+    run.add_argument("--submission-id", help="submission id (auto-generated if omitted)")
     run.set_defaults(func=cmd_run)
 
     init = sub.add_parser("init", help="create the per-seed workspace")

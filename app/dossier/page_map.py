@@ -49,6 +49,8 @@ def assign(
     *,
     cover_lines: list[str] | None = None,
     claims_json_text: str = "",
+    method_lines: list[str] | None = None,
+    closing_lines: list[str] | None = None,
 ) -> PageAssignment:
     # page 1: cover
     pages: list[DossierPage] = [
@@ -81,5 +83,17 @@ def assign(
             f'<font face="Courier" size="7">{escape(line)}</font>'
             for line in claims_json_text.splitlines()
         ]
+
+    if method_lines:
+        pages.append(
+            DossierPage("Metode", body=[escape(line) for line in method_lines])
+        )
+    if closing_lines:
+        pages.append(
+            DossierPage(
+                "Penutup dan kontak",
+                body=[escape(line) for line in closing_lines],
+            )
+        )
 
     return PageAssignment(item_page=item_page, pages=pages)

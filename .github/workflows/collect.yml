@@ -18,6 +18,14 @@ on:
         description: "Seed domain for full pipeline (optional, bare domain)"
         required: false
         type: string
+      team:
+        description: "Team name (optional, for claims + cover)"
+        required: false
+        type: string
+      contact:
+        description: "Contact email/phone (optional)"
+        required: false
+        type: string
       category:
         description: "category_claim (pipeline mode)"
         required: false
@@ -116,6 +124,8 @@ jobs:
           NETRA_API_KEY: ${{ secrets.NETRA_API_KEY }}
           URL: ${{ github.event.inputs.url }}
           SEED: ${{ github.event.inputs.seed }}
+          TEAM: ${{ github.event.inputs.team }}
+          CONTACT: ${{ github.event.inputs.contact }}
           CATEGORY: ${{ github.event.inputs.category }}
           DEPTH: ${{ github.event.inputs.depth }}
           MAXPAGES: ${{ github.event.inputs.max_pages }}
@@ -128,6 +138,8 @@ jobs:
             python -m app browse --url "$URL" --out "submissions/_browse"
           elif [ -n "${SEED:-}" ]; then
             args=(--seed "$SEED" --category "${CATEGORY:-judol}" --depth "${DEPTH:-2}" --max-pages "${MAXPAGES:-50}" --allow-empty)
+            if [ -n "${TEAM:-}" ]; then args+=(--team "$TEAM"); fi
+            if [ -n "${CONTACT:-}" ]; then args+=(--contact "$CONTACT"); fi
             if [ "${BROWSER:-true}" = "true" ]; then args+=(--browser); fi
             if [ "${NO_CRAWL:-false}" = "true" ]; then args+=(--no-crawl); fi
             python -m app run "${args[@]}"
