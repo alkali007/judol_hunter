@@ -6,6 +6,19 @@ implemented separately. It feeds the per-seed pipeline a list of candidate
 """
 
 from .expand import expand_cluster
+from .infra import (
+    certificate_siblings,
+    same_brand,
+    scan_record,
+    tls_certificate,
+)
 from .seeds import discover_seeds
 
-__all__ = ["discover_seeds", "expand_cluster"]
+__all__ = [
+    "discover_seeds",
+    "expand_cluster",
+    "certificate_siblings",
+    "same_brand",
+    "scan_record",
+    "tls_certificate",
+]

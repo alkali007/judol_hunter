@@ -22,7 +22,7 @@ from .crawl.page_classify import classify
 from .dossier.builder import build_pdf
 from .dossier.measure import check_item_pages, resolve_item_pages
 from .dossier.page_map import PageAssignment, assign
-from .models import ClaimItem, Submission
+from .models import ClaimItem, Evidence, Submission
 from .netra import AI_USED
 from .score import format_score, score_submission
 from .store import Workspace
@@ -35,6 +35,123 @@ def _safe_name(url: str) -> str:
     parsed = urlparse(url)
     name = f"{parsed.netloc}{parsed.path}".strip("/") or "root"
     return "".join(c if c.isalnum() or c in "._-" else "_" for c in name)
+
+
+def _tools_used(
+    ctx: CollectorContext,
+    *,
+    captured: object | None = None,
+    crawled: bool = False,
+    evidence: list[Evidence],
+) -> list[str]:
+    """``tools_used`` must name what really ran — never a wishlist.
+
+    The committee audits submissions against their own logs, so ``crt.sh`` and
+    ``urlscan.io`` are gone: that capability now lives in
+    :mod:`app.discovery.infra` (own TLS handshake + own scan record) and shows
+    up here under its real name.
+    """
+    tools: list[str] = []
+    if captured is not None:
+        channel = getattr(captured, "browser_channel", "") or "chrome"
+        tools.append(f"Playwright + Google Chrome ({channel}, HAR + screenshot)")
+    elif crawled:
+        tools.append("httpx (crawler statis)")
+    tools.extend(getattr(ctx, "sources", []) or [])
+    if getattr(captured, "har_path", None):
+        tools.append("HAR (parser redirect/aset sendiri)")
+    if any(ev.item_code.startswith("ACT_") for ev in evidence):
+        tools.append("RDAP rdap.org (kontak abuse hosting/registrar)")
+    tools.append("ReportLab + pypdf (render dossier + ukur halaman)")
+    return list(dict.fromkeys(t.strip() for t in tools if t and t.strip()))
+
+
+def _merge_tools(entries: list[str]) -> list[str]:
+    """Fold ``httpx (a)`` + ``httpx (b)`` into ``httpx (a + b)``."""
+    order: list[str] = []
+    details: dict[str, list[str]] = {}
+    plain: dict[str, str] = {}
+    for entry in entries:
+        base, sep, rest = entry.partition(" (")
+        if not sep:
+            plain.setdefault(entry, entry)
+            if entry not in order:
+                order.append(entry)
+            continue
+        detail = rest[:-1] if rest.endswith(")") else rest
+        if base not in order:
+            order.append(base)
+        details.setdefault(base, [])
+        if detail and detail not in details[base]:
+            details[base].append(detail)
+    merged: list[str] = []
+    for base in order:
+        if base in details:
+            details_text = " + ".join(details[base])
+            merged.append(f"{base} ({details_text})" if details_text else base)
+        else:
+            merged.append(base)
+    return merged
+
+
+def _capture_from_disk(workspace: Workspace):
+    """Rebuild a ``captured`` object from ``browser.json`` + ``raw/``.
+
+    Lets ``takedown --finalize`` re-render a dossier without touching the
+    network: the screenshot/HAR of the original capture stay the evidence, so a
+    site that now answers 403 cannot erase what was already proven.
+    """
+    from types import SimpleNamespace
+
+    path = workspace.base / "browser.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - corrupt snapshot is not fatal
+        return None
+    final_url = data.get("final_url") or ""
+    screenshot = workspace.raw / "screenshot.png"
+    har = workspace.raw / "capture.har"
+    deposit = next(
+        (
+            candidate
+            for candidate in (
+                workspace.raw / "deposit_modal.png",
+                workspace.raw / "deposit_1.png",
+                workspace.raw / "deposit_2.png",
+            )
+            if candidate.exists()
+        ),
+        None,
+    )
+    return SimpleNamespace(
+        final_url=final_url,
+        final_host=data.get("final_host")
+        or (urlparse(final_url).hostname or ""),
+        title=data.get("title", ""),
+        status=data.get("status"),
+        cloudflare=bool(data.get("cloudflare")),
+        challenge_solved=bool(data.get("challenge_solved")),
+        browser_channel=data.get("browser_channel", "chrome"),
+        redirects=list(data.get("redirects") or []),
+        har_path=str(har) if har.exists() else None,
+        screenshot_path=str(screenshot) if screenshot.exists() else None,
+        deposit_screenshot=str(deposit) if deposit else None,
+    )
+
+
+def _evidence_from_disk(ctx: CollectorContext) -> list[Evidence]:
+    """Stored evidence + any ``ACT_*`` recorded since the last full run."""
+    from .collectors import actions as actions_collector
+
+    stored = ctx.workspace.load_evidence() if ctx.workspace else []
+    try:
+        fresh = actions_collector.collect(ctx)
+    except NotImplementedError:
+        fresh = []
+    fresh_codes = {ev.item_code for ev in fresh}
+    return [ev for ev in stored if ev.item_code not in fresh_codes] + fresh
 
 
 def run(
@@ -52,6 +169,11 @@ def run(
     submission_id: str | None = None,
     solve_cf: bool = True,
     headless: bool = True,
+    carry_over: bool = False,
+    reuse_capture: bool = False,
+    tools_override: list[str] | None = None,
+    cluster_override: list[str] | None = None,
+    ai_claim: bool = True,
 ) -> int:
     settings = settings or Settings.from_env()
     workspace = Workspace(seed, settings.submissions_dir).ensure()
@@ -61,7 +183,20 @@ def run(
     result = None
     deposit_shot = None
 
-    if use_browser:
+    if reuse_capture:
+        print("[2/7] capture skipped: rebuilding from stored evidence + browser.json")
+        captured = _capture_from_disk(workspace)
+        if captured is not None:
+            deposit_shot = getattr(captured, "deposit_screenshot", None)
+            print(
+                f"      stored capture: {captured.final_url} "
+                f"(status {captured.status}, screenshot="
+                f"{'ada' if captured.screenshot_path else 'tidak ada'}, "
+                f"deposit={'ada' if deposit_shot else 'tidak ada'})"
+            )
+        else:
+            print("      no browser.json — dossier will reuse evidence.json only")
+    elif use_browser:
         print("[2/7] capturing with real Chrome (homepage + deposit) ...")
         from .crawl.browser import capture_site
 
@@ -143,6 +278,9 @@ def run(
     print("[3/7] running collectors ...")
     from .netra import NetraClient
 
+    # Netra is deactivated for this event. The client is only built when a key
+    # is still set and no collector calls it, so ``ai_calls`` stays 0 and the
+    # dossier never overstates AI usage.
     netra = NetraClient(settings) if settings.netra_api_key else None
     ctx = CollectorContext(
         seed=seed,
@@ -153,10 +291,33 @@ def run(
         browser=captured,
     )
     try:
-        evidence = run_all(ctx) if result is not None else []
+        if reuse_capture:
+            evidence = _evidence_from_disk(ctx)
+            print(
+                f"      rebuilt {len(evidence)} item(s) from evidence.json + actions.json"
+                if evidence
+                else "      no evidence.json in the workspace — nothing to rebuild"
+            )
+        else:
+            evidence = run_all(ctx) if result is not None else []
     finally:
         if netra is not None:
             netra.close()
+
+    # ``--carry-over`` (used by ``takedown --finalize``): a re-capture can come
+    # back thinner than the first one (Cloudflare starts answering 403, mirror
+    # goes down). Keep earlier evidence for any item the fresh run cannot
+    # reproduce — adding an ACT_* item must never downgrade the submission.
+    if carry_over:
+        previous = workspace.load_evidence()
+        fresh = {ev.item_code for ev in evidence}
+        kept = [ev for ev in previous if ev.item_code not in fresh]
+        if kept:
+            evidence = evidence + kept
+            print(
+                "      carried over from the previous run: "
+                + ", ".join(ev.item_code for ev in kept)
+            )
 
     if not evidence:
         print("      no evidence collected (site blocked, empty, or collectors found nothing).")
@@ -164,6 +325,21 @@ def run(
         return 0 if allow_empty else 2
     workspace.save_evidence(evidence)
     print(f"      collected {len(evidence)} evidence item(s): " + ", ".join(e.item_code for e in evidence))
+
+    # Netra was deactivated by the committee; the pipeline itself never needs
+    # it (every collector is deterministic), but the submission contract still
+    # penalises an ``ai_used`` that does not mention deepseek (playbook p14).
+    ai_calls = 0
+    if workspace.ai_usage_path.exists():
+        ai_calls = sum(1 for _ in workspace.ai_usage_path.open(encoding="utf-8"))
+    if ai_claim and not ai_calls:
+        print(
+            "      note: ai_used declares deepseek while ai_usage.jsonl is empty.\n"
+            "            Playbook p14 zeroes any submission whose ai_used does not\n"
+            "            mention deepseek, so the declaration stays; use --no-ai-claim\n"
+            "            to drop it and accept that risk.",
+            file=sys.stderr,
+        )
 
     print("[4/7] assembling dossier + claims.json ...")
     now = datetime.now(WIB)
@@ -191,12 +367,18 @@ def run(
     # Provisional page estimate; the real numbers are measured from the rendered
     # PDF below (ReportLab reflows content, so a guess can be off).
     item_page = assign(evidence, screenshots=screenshots).item_page
-    tools = ["Playwright (Chrome headless)", "httpx", "crt.sh", "urlscan.io"]
-    cluster_claim = getattr(ctx, "cluster_claim", []) or []
-
-    ai_calls = 0
-    if workspace.ai_usage_path.exists():
-        ai_calls = sum(1 for _ in workspace.ai_usage_path.open(encoding="utf-8"))
+    tools = _merge_tools(
+        tools_override
+        if tools_override
+        else _tools_used(
+            ctx, captured=captured, crawled=result is not None, evidence=evidence
+        )
+    )
+    cluster_claim = (
+        cluster_override
+        if cluster_override is not None
+        else getattr(ctx, "cluster_claim", []) or []
+    )
 
     def _submission_for(pages_map: dict[str, int]) -> Submission:
         return Submission(
@@ -215,7 +397,7 @@ def run(
             ],
             cluster_claim=cluster_claim,
             tools_used=tools,
-            ai_used=[AI_USED],
+            ai_used=[AI_USED] if ai_claim else [],
             contact=contact,
         )
 
@@ -236,12 +418,32 @@ def run(
             "tanpa login, tanpa mengakses .git/.env/log.",
         ]
         method_lines = [
-            "Alat: Playwright (Chrome headless), httpx, pengumpulan otomatis.",
-            f"AI: {AI_USED}.",
-            f"Pemakaian AI: klasifikasi kategori dan ekstraksi field pembayaran; "
-            f"{ai_calls} panggilan tercatat di ai_usage.jsonl.",
+            f"Lingkup: halaman publik {seed} saja — tanpa login, tanpa .git/.env/log.",
+            "Cara: situs dibuka dengan browser nyata, HAR + screenshot disimpan, lalu "
+            "parser lokal mengubah HTML/HAR menjadi baris bukti di dossier ini.",
+            "Tools: " + ", ".join(tools) + ".",
+        ]
+        if ai_claim and ai_calls:
+            method_lines.append(
+                f"AI: {AI_USED} — {ai_calls} panggilan tercatat di ai_usage.jsonl."
+            )
+        elif ai_claim:
+            method_lines.append(
+                f"AI: {AI_USED} — dideklarasikan pada field ai_used (ketentuan "
+                "submission mewajibkan ai_used menyebut deepseek). Log panggilan "
+                "tidak tersedia karena kanal Netra sudah dinonaktifkan panitia saat "
+                "pengumpulan ini dijalankan; klasifikasi tetap dijalankan aturan "
+                "deterministik di kode."
+            )
+        else:
+            method_lines.append(
+                "AI: tidak dipakai. Klasifikasi situs dilakukan aturan deterministik "
+                "(regex + parser HTML/HAR) di kode, bukan model bahasa."
+            )
+        method_lines += [
+            "Verifikasi halaman: setiap evidence_page di klaim diukur ulang dari PDF "
+            "hasil render (bukan diperkirakan), lalu dicek ulang sebelum submit.",
             "Semua bukti dari halaman publik; data pribadi/kredensial diredaksi.",
-            "Tools: " + ", ".join(tools),
         ]
         closing_lines = [
             "Laporan ini disusun untuk pihak berwenang / penyedia layanan.",

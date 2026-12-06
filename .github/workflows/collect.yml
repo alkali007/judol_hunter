@@ -177,6 +177,7 @@ jobs:
             submissions/**/dossier.pdf
             submissions/**/browser.json
             submissions/**/domains.json
+            submissions/**/evidence.json
             submissions/**/page.html
             submissions/**/actions_packet.md
             submissions/**/actions_recipients.json

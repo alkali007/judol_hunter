@@ -120,6 +120,30 @@ def is_pipeline_dossier(pdf_path: Path | str) -> bool:
     return any(marker in normalize(text) for text in page_texts(pdf_path))
 
 
+def corrected_item_pages(
+    pdf_path: Path | str, claims: dict[str, int]
+) -> dict[str, int]:
+    """Re-point each claim at the page that really holds its evidence row.
+
+    Used by ``python -m app repair`` to fix a claims.json whose pages were
+    estimated before the PDF was measured: the evidence row ``CODE — summary``
+    is unique in the text layer, so the first page containing the normalized
+    ``code-`` token is the physical page to cite.
+    """
+    if not claims:
+        return {}
+    haystack = [normalize(text) for text in page_texts(pdf_path)]
+    marker = normalize(CLAIMS_TITLE)
+    if not any(marker in text for text in haystack):
+        return dict(claims)  # not our layout -> leave untouched
+    fixed: dict[str, int] = {}
+    for code, page in claims.items():
+        needle = normalize(code) + "-"
+        pages = [index + 1 for index, text in enumerate(haystack) if needle in text]
+        fixed[code] = pages[0] if pages else page
+    return fixed
+
+
 def find_claim_page_problems(
     pdf_path: Path | str, claims: dict[str, int]
 ) -> list[str]:

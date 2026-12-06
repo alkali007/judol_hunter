@@ -4,7 +4,9 @@ TODO(discovery): implement the logic (to be specified). Candidate sources:
 
 * Search-engine dorks ("RTP", "slot gacor", "deposit pulsa", site: variants)
 * Ad libraries (Google Ads Transparency, Meta Ad Library)
-* Passive data: crt.sh, urlscan.io, passive DNS
+* Passive data: certificate SAN siblings + our own scan records
+  (:mod:`app.discovery.infra` — the in-house crt.sh/urlscan.io replacement),
+  passive DNS
 * Existing blocklists (Komdigi / TrustPositif), reports
 * Forum / Telegram / social signals
 

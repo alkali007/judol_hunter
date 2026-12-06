@@ -115,7 +115,12 @@ def build_pdf(
             if not path or not Path(path).exists():
                 continue
             try:
-                iw, ih = ImageReader(str(path)).getSize()
+                reader = ImageReader(str(path))
+                iw, ih = reader.getSize()
+                # Force a full decode: a truncated/corrupt PNG passes getSize()
+                # and only explodes on drawOn(), which would abort the whole
+                # dossier build. Here a bad screenshot is skipped instead.
+                reader.getRGBData()
                 max_w = 174 * mm
                 max_h = 225 * mm
                 scale = min(max_w / iw, max_h / ih, 1.0)

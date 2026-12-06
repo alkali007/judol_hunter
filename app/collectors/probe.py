@@ -1,9 +1,11 @@
-"""HTTP / DNS / TLS / WHOIS-style fingerprinting.
+"""HTTP / DNS / TLS fingerprinting.
 
 Emits: EVID_BASIC, EVID_ACTIVE, EVID_FINGERPRINT.
 
-Uses the captured browser result + a best-effort httpx header probe.
-Network calls are wrapped so a failure never aborts the run.
+Uses the captured browser result, a best-effort httpx header probe, our own TLS
+handshake (:mod:`app.discovery.infra`, the crt.sh replacement) and a scan record
+we assemble ourselves (the urlscan.io replacement). Network calls are wrapped so
+a failure never aborts the run.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import re
 import socket
 from urllib.parse import urljoin, urlparse
 
+from ..discovery.infra import scan_record, tls_certificate
 from ..models import Evidence
 from .context import CollectorContext
 from .util import unique_html
@@ -67,8 +70,10 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
         ip = socket.gethostbyname(host)
     except Exception:
         ip = ""
+    ctx.add_source("socket/DNS (resolusi IP)")
 
     headers, http_status, _ = _headers(final_url)
+    ctx.add_source("httpx (probe header HTTP)")
     # A plain httpx request is bot-blocked by Cloudflare on most judol sites
     # (403 + server: cloudflare) even when the real browser rendered the page
     # fine. Keep the browser's status in that case and only fall back to the
@@ -81,6 +86,12 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
     server = headers.get("server", "")
     cf_ray = headers.get("cf-ray", "")
     html = "\n".join(unique_html(ctx.pages.pages)) if ctx.pages else ""
+
+    # Own TLS handshake: the certificate (issuer/SAN/validity) is our crt.sh
+    # replacement — no third-party scanner has to learn about the target.
+    cert = tls_certificate(host)
+    ctx.tls = cert
+    ctx.add_source("Python ssl (handshake TLS + daftar SAN sertifikat)")
 
     evidence: list[Evidence] = []
 
@@ -98,17 +109,25 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
         )
     )
 
+    # Scan record assembled from our own artefacts + handshake (urlscan.io
+    # replacement); every row is reproducible from submissions/<seed>/raw/.
     evidence.append(
         Evidence(
             item_code="EVID_ACTIVE",
             page_key="active",
             summary=f"Aktif saat diperiksa (HTTP {status})",
-            data={
-                "final_url": final_url,
-                "ip": ip or "-",
-                "server": server or "-",
-                "cf_ray": cf_ray or "-",
-            },
+            data=scan_record(
+                final_url=final_url,
+                title=title,
+                status=status if status else "-",
+                ip=ip,
+                server=server,
+                redirects=getattr(browser, "redirects", None),
+                tls=cert,
+                har_path=getattr(browser, "har_path", None),
+                screenshot_path=screenshot,
+            )
+            | {"cf_ray": cf_ray or "-"},
         )
     )
 
@@ -126,6 +145,17 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
         "generator": generator.group(1) if generator else "-",
         "favicon": favicon.group(1) if favicon else "-",
         "favicon_md5": fav_hash or "-",
+        "tls_penerbit": cert.get("issuer") or "-",
+        "tls_berlaku_sampai": (cert.get("not_after") or "-")
+        + (
+            f" ({cert['days_left']} hari)"
+            if isinstance(cert.get("days_left"), int)
+            else ""
+        ),
+        "tls_sha256": cert.get("sha256") or "-",
+        # SAN list == what crt.sh would show: every hostname on this cert
+        "tls_san": ", ".join(cert.get("sans", [])) or "-",
+        "tls_validasi": "lolos" if cert.get("valid") else f"gagal ({cert.get('error') or '-'})",
     }
     if any(value not in ("-", "") for value in fp.values()):
         evidence.append(

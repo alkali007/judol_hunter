@@ -12,6 +12,7 @@ from __future__ import annotations
 from urllib.parse import urlparse
 
 from ..crawl.harvest import registrable
+from ..discovery.infra import certificate_siblings, same_brand
 from ..models import Evidence
 from .context import CollectorContext
 from .util import unique_html
@@ -47,6 +48,14 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
     op_regs.discard(primary_reg)
     op_regs = {d for d in op_regs if d}
 
+    # Certificate siblings (our own crt.sh replacement — see discovery.infra).
+    # A certificate shared with a same-brand domain is operator evidence; an
+    # unrelated SAN is a weak signal only (CDN certificates cover many sites),
+    # so it stays out of cluster_claim.
+    cert_hosts = certificate_siblings(primary, getattr(ctx, "tls", {}) or {})
+    brand_hosts = {d for d in cert_hosts if same_brand(primary, d)}
+    op_regs |= brand_hosts
+
     asset_regs = {c.registrable for c in harvested.candidates if c.role == "asset"}
     pay_regs = {c.registrable for c in harvested.candidates if c.role == "payment"}
 
@@ -61,6 +70,10 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
         signals["asset"] = "host aset bersama: " + ", ".join(sorted(asset_regs))
     if pay_regs:
         signals["payment"] = "host pembayaran bersama: " + ", ".join(sorted(pay_regs))
+    if cert_hosts:
+        signals["sertifikat"] = (
+            "sertifikat TLS yang sama memuat: " + ", ".join(cert_hosts[:8])
+        )
 
     evidence: list[Evidence] = []
     domains_text = ", ".join(sorted(op_regs)) or "-"

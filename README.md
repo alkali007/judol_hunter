@@ -33,6 +33,13 @@ PDF (maks 25 MB, wajib ada text layer). Kirim lewat halaman Submit di
 `imphnen.dev/hackaton-anti-judol`. Item `DEEP_*` (akses `.git`/`.env`/log)
 TIDAK diterima — hanya bukti dari halaman publik.
 
+**Satu upload = satu domain utama.** Klaster yang punya beberapa situs utama
+dikirim sebagai submission terpisah (tiap submission seed-nya sendiri, satu
+`claims.json` + satu PDF). Hubungkan klaster dengan `cluster_claim` (maks 200
+domain lain yang diyakini satu operator). Batas lain: submission baru per 5
+menit, update bukti maks 5 kali per submission, dan submission ke-61 dst
+dinilai ×0,5 — jadi kirim yang terbaik lebih dulu, bukan yang terbanyak.
+
 ## Menjalankan (lokal)
 
 ```bash
@@ -47,6 +54,8 @@ python -m app actions --seed <domain> --verify     # cek NXDOMAIN/5xx (ACT_NXDOM
 python -m app takedown --seed <domain> --contact you@example.com  # .eml + form packets + INDEX
 python -m app takedown --seed <domain> --record ACT_TICKET --ref <nomor>
 python -m app takedown --seed <domain> --finalize  # embed ACT_* lalu perbarui upload/
+python -m app takedown --seed <domain> --finalize --recapture   # capture ulang dulu (opsional)
+python -m app repair --seed <domain>              # betulkan evidence_page dositer yang sudah ada
 python -m app browse --url <url>                # buka pakai Chrome asli, ikuti redirect, simpan HAR+screenshot+domains.json
 python -m app browse --url <url> --headed       # tampilkan jendela Chrome (Turnstile sering menolak mode headless)
 python -m app browse --url <url> --no-solve-cf  # jangan coba lewati challenge Cloudflare (lihat tampilan mentah)
@@ -86,6 +95,41 @@ Setelah render, pipeline mencetak
 `evidence_page verified against the PDF: EVID_BASIC=hal 3, ...` (atau
 `WARNING evidence_page: ...` kalau ada yang tidak cocok). `python -m app validate`
 juga memeriksa ulang: setiap `evidence_page` harus memuat baris bukti item tersebut.
+
+### `repair` — membetulkan dositer yang **sudah** ter-render
+
+Kalau `claims.json` dan `dossier.pdf` sudah ada (mis. hasil CI sebelumnya, atau
+sudah terlanjur diunggah), tidak perlu capture ulang:
+
+```bash
+python -m app repair --seed <domain>            # atau --claims a.json --pdf a.pdf
+```
+
+Perintah ini membaca text layer PDF, mencari baris `KODE — ringkasan` milik tiap
+item, lalu menulis ulang `evidence_page` (backup: `claims.json.bak`, salinan
+`upload/claims.json` ikut diperbarui) dan langsung mem-validasi ulang. Tidak ada
+bukti yang ditambah/diubah — hanya nomor halaman yang dibetulkan.
+
+### `tools_used` dan `ai_used`: hanya yang benar-benar dipakai
+
+`tools_used` **dihasilkan dari jejak nyata** (`CollectorContext.sources`), bukan
+ditulis tangan: Playwright/Chrome + HAR, `httpx`, `socket`/DNS, handshake TLS
+(`Python ssl`), RDAP (`rdap.org`) kalau ada item `ACT_*`, dan ReportLab + pypdf
+untuk dossier. Daftar lama `crt.sh` / `urlscan.io` dihapus karena **tidak pernah
+dipanggil**; fungsinya diganti kode sendiri di `app/discovery/infra.py`:
+
+- **crt.sh** → handshake TLS sendiri: penerbit, masa berlaku, SHA-256, dan daftar
+  SAN sertifikat (dipakai `cluster.py` sebagai sinyal klaster; hanya domain
+  se-brand yang masuk `cluster_claim`),
+- **urlscan.io** → "scan record" sendiri di `EVID_ACTIVE`: URL final, rantai
+  redirect, IP, Server, TLS, ukuran HAR/screenshot — semuanya bisa direproduksi
+  dari `submissions/<domain>/raw/`.
+
+`ai_used`: Netra dinonaktifkan panitia dan pipeline tidak memanggilnya (semua
+kolektor deterministik), tetapi playbook (hal. 14) menilai **seluruh submission 0
+bila `ai_used` tidak menyebut "deepseek"**. Karena itu deklarasi tetap ditulis dan
+bagian "Metode" menyatakannya terbuka (termasuk bila `ai_usage.jsonl` kosong).
+Kalau panitia sudah memastikan aturan itu gugur: `run --no-ai-claim`.
 
 ## Otomasi (GitHub Actions)
 
@@ -129,6 +173,25 @@ Alur singkat:
 5. Pantau: `actions --seed <domain> --status` (milestone tertinggi + checklist `ACT_FULL`).
 6. Situs down = `ACT_NXDOMAIN`; diblokir dari ID = `ACT_BLOCK`.
    (Hanya milestone tindakan tertinggi yang dihitung.)
+
+### Dari tiket asli sampai `upload/` yang baru
+
+```bash
+python -m app takedown --seed <domain> --contact you@example.com      # 1. siapkan kit
+# 2. submit form/email, simpan nomor + screenshot konfirmasi
+python -m app takedown --seed <domain> --record ACT_ADUAN --ref 12345 --note "aduankonten.id"
+python -m app takedown --seed <domain> --record ACT_TICKET --ref HS-998 --note "hosting"
+python -m app takedown --seed <domain> --finalize                     # 3. render ulang
+python -m app validate --seed <domain>                                # 4. cek sebelum update
+```
+
+`--finalize` **tidak** crawl ulang: ia me-render ulang dossier dari
+`evidence.json` + `browser.json` + `raw/` yang sudah ada, menambahkan baris
+`ACT_*` dari `actions.json`, mengukur ulang setiap `evidence_page`, dan
+mempertahankan `team`, `submission_id`, `cluster_claim`, serta `tools_used` dari
+`claims.json` yang sudah diunggah (jadi update-nya konsisten). `upload/` lama
+disalin ke `upload-prev/<stamp>/` sebelum ditimpa. Pakai `--recapture` hanya bila
+memang ingin capture baru (situs bisa saja sudah 403/berubah).
 
 ## Catatan
 

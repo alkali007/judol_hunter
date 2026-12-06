@@ -34,6 +34,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         submission_id=args.submission_id,
         solve_cf=not args.no_solve_cf,
         headless=not args.headed,
+        carry_over=args.carry_over,
+        ai_claim=not args.no_ai_claim,
     )
 
 
@@ -63,6 +65,68 @@ def cmd_validate(args: argparse.Namespace) -> int:
     )
     print(format_issues(issues))
     return 1 if has_errors(issues) else 0
+
+
+def cmd_repair(args: argparse.Namespace) -> int:
+    """Re-point claims at the physical page that really holds each evidence row."""
+    import shutil
+
+    from .dossier.measure import corrected_item_pages, find_claim_page_problems
+
+    settings = Settings.from_env()
+    if args.claims:
+        claims_path = Path(args.claims)
+        pdf_path = Path(args.pdf) if args.pdf else None
+    elif args.seed:
+        workspace = Workspace(args.seed, settings.submissions_dir)
+        claims_path = workspace.claims_path
+        pdf_path = Path(args.pdf) if args.pdf else workspace.dossier_path
+    else:
+        print("provide --seed <domain> or --claims <file> [--pdf <file>]")
+        return 2
+
+    if pdf_path is None or not pdf_path.exists():
+        print(f"PDF not found: {pdf_path}")
+        return 2
+    if not claims_path.exists():
+        print(f"claims.json not found: {claims_path}")
+        return 2
+
+    sub = _load(claims_path)
+    before = {item.item_code: item.evidence_page for item in sub.claims}
+    after = corrected_item_pages(pdf_path, before)
+
+    changed = {code: (before[code], after[code]) for code in before if before[code] != after[code]}
+    if not changed:
+        print("nothing to repair: every evidence_page already points at its row.")
+    else:
+        backup = claims_path.with_suffix(claims_path.suffix + ".bak")
+        shutil.copy2(claims_path, backup)
+        print(f"backup: {backup}")
+        for code, (old, new) in changed.items():
+            print(f"  {code}: hal {old} -> hal {new}")
+        for item in sub.claims:
+            item.evidence_page = after.get(item.item_code, item.evidence_page)
+        sub = Submission.model_validate(sub.model_dump())
+        claims_path.write_text(
+            sub.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
+        )
+        upload = claims_path.parent / "upload" / "claims.json"
+        if upload.exists():
+            upload.write_text(
+                sub.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
+            )
+            print(f"updated upload copy: {upload}")
+
+    print("\n== re-check ==")
+    problems = find_claim_page_problems(
+        pdf_path, {item.item_code: item.evidence_page for item in sub.claims}
+    )
+    issues = validate_submission(
+        sub, pdf_path=pdf_path, claims_bytes=claims_path.read_bytes()
+    )
+    print(format_issues(issues))
+    return 1 if (problems or has_errors(issues)) else 0
 
 
 def cmd_score(args: argparse.Namespace) -> int:
@@ -105,7 +169,13 @@ def cmd_takedown(args: argparse.Namespace) -> int:
     workspace = Workspace(args.seed, settings.submissions_dir).ensure()
 
     if args.finalize:
-        return finalize(args.seed, contact=args.contact)
+        return finalize(
+            args.seed,
+            contact=args.contact,
+            team=args.team,
+            submission_id=args.submission_id,
+            recapture=args.recapture,
+        )
     if args.record:
         if not args.ref:
             print("--record requires --ref <ticket/number>")
@@ -277,6 +347,19 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--team", help="team name (written to claims + cover)")
     run.add_argument("--contact", help="contact email/phone (written to claims + closing)")
     run.add_argument("--submission-id", help="submission id (auto-generated if omitted)")
+    run.add_argument(
+        "--carry-over",
+        action="store_true",
+        help="keep evidence from the previous run that this capture cannot reproduce",
+    )
+    run.add_argument(
+        "--no-ai-claim",
+        action="store_true",
+        help=(
+            "omit ai_used entirely (only if the committee confirmed the deepseek "
+            "requirement is waived — playbook p14 zeroes submissions without it)"
+        ),
+    )
     run.set_defaults(func=cmd_run)
 
     init = sub.add_parser("init", help="create the per-seed workspace")
@@ -288,6 +371,15 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--claims", help="path to a claims.json")
     validate.add_argument("--pdf", help="path to a dossier PDF")
     validate.set_defaults(func=cmd_validate)
+
+    repair = sub.add_parser(
+        "repair",
+        help="re-point claims.json evidence_page at the page its row really is on",
+    )
+    repair.add_argument("--seed", help="use submissions/<seed>/claims.json + dossier.pdf")
+    repair.add_argument("--claims", help="path to a claims.json")
+    repair.add_argument("--pdf", help="path to the dossier PDF (default: next to --seed)")
+    repair.set_defaults(func=cmd_repair)
 
     score = sub.add_parser("score", help="simulate score for a claims.json")
     score.add_argument("--claims", required=True)
@@ -332,7 +424,16 @@ def build_parser() -> argparse.ArgumentParser:
     takedown.add_argument(
         "--finalize",
         action="store_true",
-        help="re-run pipeline so upload/ includes the ACT_* claims",
+        help="re-render upload/ so it includes the recorded ACT_* claims",
+    )
+    takedown.add_argument(
+        "--recapture",
+        action="store_true",
+        help="with --finalize: capture the site again first (default: rebuild from stored evidence)",
+    )
+    takedown.add_argument("--team", help="team name for a finalized dossier")
+    takedown.add_argument(
+        "--submission-id", help="submission id for a finalized dossier"
     )
     takedown.set_defaults(func=cmd_takedown)
 

@@ -15,6 +15,7 @@ Outputs under ``submissions/<seed>/takedown/``:
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import asdict, dataclass
 from email.message import EmailMessage
 from pathlib import Path
@@ -90,8 +91,8 @@ def build_rails(workspace, seed: str) -> list[Rail]:
         if abuse:
             rails.append(
                 Rail("payment_gateway", "ACT_TICKET", "email",
-                     f"payment gateway ({host})", abuse[0], "",
-                     "Suspend merchant/rekening judi")
+                     f"registrar domain pembayaran ({host})", abuse[0], "",
+                     "Suspend domain pembayaran / rekening judi")
             )
         else:
             rails.append(
@@ -279,10 +280,14 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
         f"Final URL: {final_url}",
         f"Judul: {title}",
         "",
-        "## Urutan yang disarankan (target 2 jalur = ACT_MULTIRAIL 5)",
-        "1. **Komdigi Aduan** (form) → ACT_ADUAN",
-        "2. **Hosting** atau **Registrar** (email `.eml`) → ACT_TICKET",
-        "3. (efek) **Payment gateway** suspend / **iklan dicabut** / **app di-remove** → ACT_AD",
+        "## Urutan yang disarankan (2 jalur = ACT_MULTIRAIL 5)",
+        "1. **Komdigi Aduan** (form) → catat sebagai `ACT_ADUAN`",
+        "2. **Hosting** atau **Registrar** (email `.eml`) → catat sebagai `ACT_TICKET`",
+        "3. (opsional) Cloudflare / TrustPositif / payment gateway → `ACT_TICKET`",
+        "4. (efek) iklan dicabut / app di-remove → `ACT_AD`",
+        "",
+        "> Untuk setiap jalur simpan `ref_id`-nya: nomor tiket/aduan **dan** screenshot",
+        "> halaman konfirmasi. Tanpa `ref_id` asli, item `ACT_*` tidak sah.",
         "",
         "## Jalur",
     ]
@@ -297,7 +302,7 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
         "> `.eml` melampirkan `dossier.pdf` + `screenshot.png`. `capture.har` tidak "
         "dilampirkan (besar); unggah ke Drive dan sertakan tautan bila diminta.",
         "",
-        "## Setelah submit (catat nomor)",
+        "## Setelah submit (catat nomor asli)",
         "```",
         f"python -m app takedown --seed {seed} --record ACT_ADUAN --ref <nomor_aduan> --note komdigi",
         f"python -m app takedown --seed {seed} --record ACT_TICKET --ref <ticket> --note hosting",
@@ -307,20 +312,102 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
         "```",
         f"python -m app takedown --seed {seed} --finalize",
         "```",
-        "`--finalize` menjalankan ulang pipeline sehingga `upload/claims.json` + "
-        "`upload/dossier.pdf` memuat item tindakan.",
+        "`--finalize` me-render ulang `upload/` dari bukti yang sudah tersimpan",
+        "(tanpa crawl ulang), menambahkan item `ACT_*`, mengukur ulang setiap",
+        "`evidence_page` dari PDF hasil render, dan mempertahankan team/submission_id",
+        "yang sudah diunggah. Salinan `upload/` sebelumnya: `upload-prev/<stamp>/`.",
     ]
     index = out / "INDEX.md"
     index.write_text("\n".join(idx), encoding="utf-8")
     return index
 
 
-def finalize(seed: str, *, contact: str | None = None) -> int:
-    from .pipeline import run
+def finalize(
+    seed: str,
+    *,
+    contact: str | None = None,
+    team: str | None = None,
+    submission_id: str | None = None,
+    recapture: bool = False,
+) -> int:
+    """Re-render ``upload/`` with the recorded ACT_* items (no re-crawl).
+
+    Default is a **local rebuild**: stored ``evidence.json`` + ``browser.json`` +
+    ``raw/`` are re-rendered, ``actions.json`` is folded in, and every
+    ``evidence_page`` is measured again from the produced PDF. That means
+
+    * the dossier cannot get worse because the site started answering 403,
+    * identity (team, SUB-id, category, contact) and the operator list are
+      carried over from the existing ``claims.json``, so the update matches the
+      submission that is already on imphnen.dev,
+    * the previous ``upload/`` is snapshotted to ``upload-prev/<stamp>/``.
+
+    Pass ``recapture=True`` to capture the site again first (needs Chrome and a
+    reachable target; older evidence is still carried over for any item the new
+    capture cannot reproduce).
+    """
+    from datetime import datetime
+
+    from .config import Settings
+    from .pipeline import WIB, run
+    from .store import Workspace
+
+    workspace = Workspace(seed, Settings.from_env().submissions_dir)
+    category = "judol"
+    tools_override: list[str] | None = None
+    cluster_override: list[str] | None = None
+    ai_claim = True
+
+    if workspace.claims_path.exists():
+        previous = workspace.load_claims()
+        team = team or previous.team
+        submission_id = submission_id or previous.submission_id
+        contact = contact or previous.contact
+        category = previous.category_claim.value
+        tools_override = list(previous.tools_used) or None
+        cluster_override = list(previous.cluster_claim)
+        ai_claim = bool(previous.ai_used)
+        print(
+            f"finalize: keeping identity team={team or '-'} "
+            f"submission_id={submission_id or '-'} category={category} "
+            f"claims={len(previous.claims)}"
+        )
+    else:
+        print("finalize: no claims.json yet — nothing to update, running a full pass")
+
+    upload = workspace.base / "upload"
+    if upload.exists():
+        stamp = datetime.now(WIB).strftime("%Y%m%d-%H%M%S")
+        backup = workspace.base / "upload-prev" / stamp
+        try:
+            shutil.copytree(upload, backup)
+            print(f"finalize: snapshot of the previous upload -> {backup}")
+        except Exception as exc:  # noqa: BLE001 - backup is best-effort
+            print(f"finalize: could not snapshot upload/ ({exc})")
+
+    if recapture:
+        return run(
+            seed,
+            category,
+            use_browser=True,
+            allow_empty=True,
+            contact=contact,
+            team=team,
+            submission_id=submission_id,
+            carry_over=True,
+            cluster_override=cluster_override,
+            ai_claim=ai_claim,
+        )
 
     return run(
         seed,
-        use_browser=True,
+        category,
+        reuse_capture=True,
         allow_empty=True,
         contact=contact,
+        team=team,
+        submission_id=submission_id,
+        cluster_override=cluster_override,
+        tools_override=tools_override,
+        ai_claim=ai_claim,
     )
