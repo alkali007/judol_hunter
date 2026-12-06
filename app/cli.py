@@ -71,11 +71,14 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 
 def cmd_actions(args: argparse.Namespace) -> int:
-    from .report import add_action, build_packet, verify
+    from .report import add_action, build_packet, format_status, status_summary, verify
 
     settings = Settings.from_env()
     workspace = Workspace(args.seed, settings.submissions_dir).ensure()
 
+    if args.status:
+        print(format_status(status_summary(workspace, seed=args.seed)))
+        return 0
     if args.add:
         if not args.ref:
             print("--add requires --ref <ticket/number>")
@@ -275,6 +278,9 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_argument("--ref", help="reference/ticket number for --add")
     actions.add_argument("--note", default="", help="note for --add")
     actions.add_argument("--verify", action="store_true", help="check NXDOMAIN/5xx effect")
+    actions.add_argument(
+        "--status", action="store_true", help="show takedown progress + ACT_FULL checklist"
+    )
     actions.add_argument("--contact", help="reporter contact for the template")
     actions.set_defaults(func=cmd_actions)
 

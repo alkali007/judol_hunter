@@ -31,6 +31,11 @@ GOV_CHANNELS = {
     },
 }
 CLOUDFLARE_ABUSE = "https://www.cloudflare.com/abuse"
+AD_NETWORK_CONTACTS = (
+    "https://adstransparency.google.com (Google Ads), "
+    "https://www.facebook.com/ads/library/ (Meta)"
+)
+APP_STORE_CONTACT = "https://support.google.com/googleplay (report app)"
 
 RDAP_DOMAIN = "https://rdap.org/domain/{domain}"
 RDAP_IP = "https://rdap.org/ip/{ip}"
@@ -215,6 +220,46 @@ def build_packet(workspace, seed: str, *, contact: str | None = None) -> Path:
             }
         )
 
+    # Payment-gateway rail (ACT_AD: PG suspend) from harvested payment hosts.
+    for cand in domains.get("candidates", []):
+        if cand.get("role") != "payment":
+            continue
+        host = cand.get("host") or cand.get("registrable")
+        abuse: list[str] = []
+        try:
+            abuse = domain_info(cand.get("registrable") or host)["registrar_abuse"]
+        except Exception:
+            abuse = []
+        rails.append(
+            {
+                "rail": "payment_gateway",
+                "item_code": "ACT_AD",
+                "target": f"payment gateway suspend ({host})",
+                "contact": ", ".join(abuse)
+                or f"https://{host}/ (cari support/abuse)",
+            }
+        )
+
+    codes = {ev.get("item_code") for ev in _load_json(workspace.evidence_path, [])}
+    if codes & {"ADS_NETWORK", "ADS_AUDIT"}:
+        rails.append(
+            {
+                "rail": "ad_network",
+                "item_code": "ACT_AD",
+                "target": "Ad network — cabut iklan",
+                "contact": AD_NETWORK_CONTACTS,
+            }
+        )
+    if "ADS_STORE" in codes:
+        rails.append(
+            {
+                "rail": "app_store",
+                "item_code": "ACT_AD",
+                "target": "App store — hapus APK/aplikasi",
+                "contact": APP_STORE_CONTACT,
+            }
+        )
+
     operators = [
         c.get("host") for c in domains.get("candidates", []) if c.get("role") == "operator"
     ]
@@ -297,8 +342,18 @@ def build_packet(workspace, seed: str, *, contact: str | None = None) -> Path:
         "   ```",
         "6. (Opsional) Kirim update submission di situs dengan claims yang sama.",
         "",
-        "> 2 jalur aktif = ACT_MULTIRAIL (5). Jika situs down (NXDOMAIN/5xx) → ACT_NXDOMAIN (5).",
-        "> Jika diblokir dari jaringan Indonesia → ACT_BLOCK (5).",
+        "",
+        "## Rencana takedown & milestone",
+        "- Target 5 poin: aktifkan **minimal 2 jalur** sekaligus (Komdigi + hosting/registrar).",
+        "- Situs turun (NXDOMAIN/5xx permanen) → `python -m app actions --seed {seed} --verify` → ACT_NXDOMAIN (5).",
+        "- PG suspend / iklan dicabut / app di-remove → ACT_AD (5).",
+        "- Diblokir dari jaringan Indonesia → ACT_BLOCK (5).",
+        f"- ACT_FULL: KLASTER_10={'ya' if 'KLASTER_10' in codes else 'belum'}, "
+        f"payment rail={'ya' if any(c.startswith('PAY_') for c in codes) else 'belum'}, "
+        f"dossier={'ada' if workspace.dossier_path.exists() else 'belum'}, "
+        f"payment-gateway={'terdeteksi' if any(r['rail'] == 'payment_gateway' for r in rails) else 'belum terdeteksi'}.",
+        f"- Domain operator terdeteksi: {len(operators)}.",
+        "- Ingat: hanya milestone tindakan tertinggi yang dihitung.",
         "",
         "## Template laporan (Indonesia)",
         "```",
@@ -344,3 +399,96 @@ def verify(workspace, seed: str, url: str | None = None) -> int:
     else:
         print("Situs masih aktif. ACT_BLOCK butuh verifikasi dari jaringan Indonesia.")
     return 0
+
+
+def status_summary(workspace, seed: str | None = None) -> dict:
+    rows = _load_json(workspace.base / "actions.json", [])
+    recorded = [r for r in rows if isinstance(r, dict)]
+    codes = {ev.get("item_code") for ev in _load_json(workspace.evidence_path, [])}
+    domains = _load_json(workspace.base / "domains.json", {})
+    operators = [
+        c.get("host")
+        for c in domains.get("candidates", [])
+        if c.get("role") == "operator"
+    ]
+    payment_hosts = [
+        c.get("host")
+        for c in domains.get("candidates", [])
+        if c.get("role") == "payment"
+    ]
+
+    best = 0
+    best_label = "-"
+
+    def bump(points: int, label: str) -> None:
+        nonlocal best, best_label
+        if points > best:
+            best, best_label = points, label
+
+    for row in recorded:
+        code = row.get("item_code")
+        if code == "ACT_FULL":
+            bump(5, "ACT_FULL")
+        elif code in ("ACT_MULTIRAIL", "ACT_AD", "ACT_NXDOMAIN", "ACT_BLOCK"):
+            bump(5, code)
+        elif code == "ACT_ACK":
+            bump(4, code)
+        elif code in ("ACT_TICKET", "ACT_ADUAN"):
+            bump(3, code)
+
+    rail_codes = [
+        r.get("item_code")
+        for r in recorded
+        if r.get("item_code") in ("ACT_TICKET", "ACT_ADUAN")
+    ]
+    if len(rail_codes) >= 2 and best < 5:
+        bump(5, "ACT_MULTIRAIL (>=2 rail tercatat)")
+
+    takedowns = [
+        r
+        for r in recorded
+        if r.get("item_code") in ("ACT_AD", "ACT_NXDOMAIN", "ACT_BLOCK", "ACT_MULTIRAIL")
+    ]
+    has_payment_rail = any(c.startswith("PAY_") for c in codes)
+    has_cluster10 = "KLASTER_10" in codes
+    dossier = workspace.dossier_path.exists()
+
+    return {
+        "seed": seed,
+        "recorded": recorded,
+        "evidence_codes": sorted(codes),
+        "operators": operators,
+        "payment_hosts": payment_hosts,
+        "best_milestone": best,
+        "best_label": best_label,
+        "has_payment_rail": has_payment_rail,
+        "has_cluster10": has_cluster10,
+        "dossier": dossier,
+        "takedown_count": len(takedowns),
+        "full_ready": has_cluster10 and has_payment_rail and len(takedowns) >= 2 and dossier,
+    }
+
+
+def format_status(status: dict) -> str:
+    recorded = ", ".join(
+        f"{r.get('item_code')}={r.get('ref_id')}" for r in status["recorded"]
+    ) or "-"
+    lines = [
+        f"seed: {status.get('seed') or '-'}",
+        f"best action milestone: {status['best_milestone']} ({status['best_label']})",
+        f"recorded actions: {recorded}",
+        f"operators detected: {len(status['operators'])} -> "
+        + (", ".join(status["operators"]) or "-"),
+        f"payment hosts: " + (", ".join(status["payment_hosts"]) or "-"),
+        "ACT_FULL checklist:",
+        f"  [{'x' if status['has_cluster10'] else ' '}] KLASTER_10",
+        f"  [{'x' if status['has_payment_rail'] else ' '}] payment rail",
+        f"  [{'x' if status['dossier'] else ' '}] dossier reproducible",
+        f"  [{'x' if status['takedown_count'] >= 2 else ' '}] >=2 takedown "
+        f"({status['takedown_count']})",
+        f"  [{'x' if status['full_ready'] else ' '}] ACT_FULL siap",
+        "",
+        "Next: file Komdigi + hosting rails, then record with "
+        "`actions --add <CODE> --ref <num>`.",
+    ]
+    return "\n".join(lines)

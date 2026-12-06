@@ -78,13 +78,17 @@ Workflow: `.github/workflows/collect.yml`.
 ## Laporan abuse (ACT_*)
 
 `run` otomatis membuat `submissions/<domain>/actions_packet.md` + `actions_recipients.json`
-(penerima: hosting/registrar via RDAP, Cloudflare, Komdigi, TrustPositif, + template).
+(penerima: hosting/registrar via RDAP, Cloudflare, Komdigi, TrustPositif,
+**payment gateway**, **ad network**, **app store** + template + rencana milestone).
 
 Alur singkat:
 1. Kirim aduan ke **Komdigi Aduan Konten** (paling relevan) → simpan nomor aduan.
 2. Kirim abuse ke **hosting/registrar** → simpan ticket number.
-3. Catat dengan `actions --add <ITEM_CODE> --ref <nomor>`.
-4. 2 jalur aktif = `ACT_MULTIRAIL`; situs down = `ACT_NXDOMAIN`; diblokir dari ID = `ACT_BLOCK`.
+3. (Untuk 5 poin) aktifkan **2 jalur**: Komdigi + hosting, atau tambah
+   **payment gateway suspend** / **iklan dicabut** / **app di-remove** (`ACT_AD`).
+4. Catat dengan `actions --add <ITEM_CODE> --ref <nomor>`.
+5. Pantau: `actions --seed <domain> --status` (milestone tertinggi + checklist `ACT_FULL`).
+6. Situs down = `ACT_NXDOMAIN`; diblokir dari ID = `ACT_BLOCK`.
    (Hanya milestone tindakan tertinggi yang dihitung.)
 
 ## Catatan
