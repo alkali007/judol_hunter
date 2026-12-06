@@ -17,7 +17,8 @@ bukan jumlah URL.
    panitia bisa menghubungi tim dan wajib dijawab dalam 2×24 jam.
 2. **Kewajiban Top 20** (dalam 3×24 jam setelah pengumuman): daftar tools +
    versi (termasuk model AI), write-up 500–1500 kata, dan feedback. Draft
-   write-up ada di [`WRITEUP.md`](WRITEUP.md).
+   write-up ada di [`WRITEUP.md`](WRITEUP.md), daftar tools + versi di
+   [`TOOLS.md`](TOOLS.md).
 
 Repo ini sekarang berfungsi sebagai arsip bukti + bahan jawaban audit. Jangan
 hapus `submissions/<seed>/` (screenshot, HAR, `raw/`, `evidence.json`).
