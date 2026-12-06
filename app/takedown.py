@@ -375,6 +375,20 @@ def finalize(
     else:
         print("finalize: no claims.json yet — nothing to update, running a full pass")
 
+    # A rebuild without stored evidence would render an empty dossier and
+    # overwrite a good upload/ — refuse instead of silently "succeeding".
+    # (Workspaces produced before evidence.json was archived hit this.)
+    if not recapture and not workspace.evidence_path.exists():
+        print(
+            "finalize: no evidence.json in this workspace, so there is nothing to\n"
+            "          re-render. upload/ is left untouched (an empty rebuild must\n"
+            "          never replace a good dossier).\n"
+            "          Rebuild the evidence first, e.g.\n"
+            f"            python -m app run --seed {seed} --browser\n"
+            "          or re-capture and finalize in one step: --finalize --recapture"
+        )
+        return 3
+
     upload = workspace.base / "upload"
     if upload.exists():
         stamp = datetime.now(WIB).strftime("%Y%m%d-%H%M%S")

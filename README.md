@@ -5,6 +5,37 @@ menemukan, memverifikasi, dan mendokumentasikan web ilegal di Indonesia
 (judi daring, penipuan, lainnya). Yang dinilai adalah **kualitas bukti**,
 bukan jumlah URL.
 
+## Status lomba (per 6 Des 2026, malam WIB)
+
+**Submit sudah ditutup.** Situs resmi menyatakan "Submit ditutup Min 6 Des
+13.30 WIB. Lewat dari itu tidak diterima", papan skor dibekukan "Min 6 Des
+13.30 WIB · belum final", dan **panitia mengaudit 6–14 Des** (pengumuman Sen
+14 Des 2026, 00.00 WIB). Jadi tidak ada upload/update baru; sisa pekerjaan:
+
+1. **Audit**: panitia membuka halaman bukti, mengambil ulang domain sendiri, dan
+   mencocokkan tiap klaim. Klaim yang tidak bisa direproduksi tidak lolos;
+   panitia bisa menghubungi tim dan wajib dijawab dalam 2×24 jam.
+2. **Kewajiban Top 20** (dalam 3×24 jam setelah pengumuman): daftar tools +
+   versi (termasuk model AI), write-up 500–1500 kata, dan feedback. Draft
+   write-up ada di [`WRITEUP.md`](WRITEUP.md).
+
+Repo ini sekarang berfungsi sebagai arsip bukti + bahan jawaban audit. Jangan
+hapus `submissions/<seed>/` (screenshot, HAR, `raw/`, `evidence.json`).
+
+### Catatan kejujuran atas versi yang sudah terunggah
+
+Dossier yang sudah masuk (`SUB-9DEBD158`) dirender oleh versi kode **sebelum**
+perbaikan terakhir, jadi ada dua ketidakcocokan yang harus disebut terbuka bila
+auditor bertanya:
+
+- `tools_used` versi itu mencantumkan `crt.sh` dan `urlscan.io` yang **tidak
+  pernah dipanggil**. Kemampuan itu sekarang benar-benar ada di
+  `app/discovery/infra.py` (handshake TLS sendiri + scan record sendiri) dan
+  `tools_used` digenerate dari collector yang benar-benar jalan.
+- `evidence_page` versi itu hasil perkiraan, jadi bisa meleset satu halaman.
+  `python -m app repair --seed <domain>` mengukur ulang dari text layer PDF dan
+  menulis `claims.json.bak` sebelum mengubah apa pun.
+
 ## Struktur
 
 - `AGENTS.md` — konteks proyek untuk opencode/model: peta pengetahuan +

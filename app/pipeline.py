@@ -322,6 +322,7 @@ def run(
     if not evidence:
         print("      no evidence collected (site blocked, empty, or collectors found nothing).")
         print("      raw pages (if any) saved under:", workspace.raw)
+        print("      upload/ left untouched: a dossier is only rendered from real evidence.")
         return 0 if allow_empty else 2
     workspace.save_evidence(evidence)
     print(f"      collected {len(evidence)} evidence item(s): " + ", ".join(e.item_code for e in evidence))
