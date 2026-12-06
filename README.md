@@ -168,12 +168,17 @@ Kalau panitia sudah memastikan aturan itu gugur: `run --no-ai-claim`.
 > **Aturan keras (keamanan): jangan pernah menjalankan crawler/pipeline di mesin
 > lokal.** Situs judol membawa JS berbahaya, malware, dan fingerprinting; satu
 > kunjungan dari perangkat pribadi/VPS pribadi bukan risiko yang layak diambil.
-> Semua yang **menyentuh domain target** — `run`, `browse`, `harvest`,
-> `actions --verify`, dan juga pembuatan kit `takedown` (satu HTTP pasif +
-> lookup RDAP) — dijalankan **hanya** lewat workflow_dispatch, lalu hasilnya
-> diambil dari artifact. Yang boleh lokal cuma perintah yang **tidak menyentuh
-> jaringan/target**: `validate`, `score`, `repair`, `selfcheck`, `takedown --record`.
-> Tidak ada crawl dari laptop. Titik.
+> Semua yang **menyentuh domain target** — `run`, `browse`, `actions` (packet /
+> `--verify`), dan `takedown` (kit / `--finalize`, karena ia melakukan satu HTTP
+> pasif + lookup RDAP) — dijalankan **hanya** lewat workflow_dispatch, lalu
+> hasilnya diambil dari artifact. Yang boleh lokal cuma perintah yang **tidak
+> menyentuh jaringan/target**: `init`, `validate`, `score`, `repair`, `harvest`
+> (parsing HTML/HAR lokal), `selfcheck`, `takedown --record`, `actions --add`,
+> `actions --status`. Tidak ada crawl dari laptop. Titik.
+>
+> Aturan ini **ditegakkan di kode**: `python -m app run|browse|actions|takedown`
+> menolak jalan (exit 3) kecuali `GITHUB_ACTIONS`/`CI` ter-set, dengan override
+> darurat `JUDOL_ALLOW_LOCAL_NET=1` (memunculkan WARNING).
 
 Workflow: `.github/workflows/collect.yml`.
 

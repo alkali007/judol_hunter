@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,12 +14,52 @@ from .score import format_score, score_submission
 from .store import Workspace
 from .validate import format_issues, has_errors, validate_submission
 
+OFFLINE_HINT = (
+    "  Perintah offline yang aman di lokal: init, validate, score, repair,\n"
+    "  harvest, selfcheck, takedown --record, actions --add / --status.\n"
+    "  Override (tidak disarankan): set JUDOL_ALLOW_LOCAL_NET=1"
+)
+
 
 def _load(path: str | Path) -> Submission:
     return Submission.model_validate_json(Path(path).read_text(encoding="utf-8"))
 
 
+def _on_ci() -> bool:
+    """True when running inside GitHub Actions (or another CI runner)."""
+    return bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
+
+
+def _may_touch_target(command: str) -> bool:
+    """Allow network-touching commands only on a CI runner.
+
+    Situs judol membawa JS berbahaya/malware: satu kunjungan dari perangkat
+    pribadi sudah cukup jadi masalah. Semua yang menghubungi domain target
+    (run, browse, actions [packet/verify], takedown [kit/finalize]) harus
+    jalan lewat workflow_dispatch, lalu hasilnya diambil dari artifact.
+    Lihat AGENTS.md bagian "Keselamatan (jangan dilanggar)".
+    """
+    if _on_ci():
+        return True
+    if os.environ.get("JUDOL_ALLOW_LOCAL_NET") == "1":
+        print(
+            f"WARNING: '{command}' menghubungi domain target dari mesin lokal "
+            "(JUDOL_ALLOW_LOCAL_NET=1). Disarankan lewat workflow_dispatch.",
+            file=sys.stderr,
+        )
+        return True
+    print(
+        f"REFUSED: '{command}' menghubungi domain target — jalankan lewat GitHub Actions.\n"
+        "  Actions > collect > Run workflow (workflow_dispatch), lalu ambil artifact.\n"
+        + OFFLINE_HINT,
+        file=sys.stderr,
+    )
+    return False
+
+
 def cmd_run(args: argparse.Namespace) -> int:
+    if not _may_touch_target("run"):
+        return 3
     from .pipeline import run
 
     return run(
@@ -153,8 +194,12 @@ def cmd_actions(args: argparse.Namespace) -> int:
         print(f"recorded {args.add} ref={args.ref} -> {path}")
         return 0
     if args.verify:
+        if not _may_touch_target("actions --verify"):
+            return 3
         return verify(workspace, args.seed)
 
+    if not _may_touch_target("actions"):
+        return 3
     packet = build_packet(workspace, args.seed, contact=args.contact)
     print(f"packet written: {packet}")
     print(f"recipients   : {workspace.base / 'actions_recipients.json'}")
@@ -169,6 +214,8 @@ def cmd_takedown(args: argparse.Namespace) -> int:
     workspace = Workspace(args.seed, settings.submissions_dir).ensure()
 
     if args.finalize:
+        if not _may_touch_target("takedown --finalize"):
+            return 3
         return finalize(
             args.seed,
             contact=args.contact,
@@ -184,6 +231,8 @@ def cmd_takedown(args: argparse.Namespace) -> int:
         print(f"recorded {args.record} ref={args.ref} -> {path}")
         return 0
 
+    if not _may_touch_target("takedown"):
+        return 3
     index = build_all(workspace, args.seed, contact=args.contact)
     print(f"takedown kit: {index}")
     print(f"folder      : {index.parent}")
@@ -191,6 +240,8 @@ def cmd_takedown(args: argparse.Namespace) -> int:
 
 
 def cmd_browse(args: argparse.Namespace) -> int:
+    if not _may_touch_target("browse"):
+        return 3
     from .crawl.browser import capture
     from .crawl.harvest import format_summary, harvest_domains
 

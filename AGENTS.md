@@ -44,10 +44,15 @@ wajib tercatat lewat `ai_used` di `claims.json` + ringkasan di bagian
 
 Jangan pernah menjalankan crawler atau pipeline di mesin lokal. Situs judol
 membawa JS berbahaya/malware, dan satu kunjungan dari perangkat pribadi sudah
-cukup jadi masalah. Yang menyentuh domain target (`run`, `browse`, `harvest`,
-`actions --verify`, dan pembuatan kit `takedown` karena ia melakukan satu HTTP
+cukup jadi masalah. Yang menyentuh domain target (`run`, `browse`, `actions`
+packet/`--verify`, dan `takedown` kit/`--finalize` karena ia melakukan satu HTTP
 pasif + lookup RDAP) **hanya** lewat GitHub Actions (`workflow_dispatch` di
 `.github/workflows/collect.yml`, input `task: takedown` untuk kit), lalu hasilnya
 diambil dari artifact. Perintah lokal hanya yang tidak menyentuh jaringan:
-`validate`, `score`, `repair`, `selfcheck`, `takedown --record`.
+`init`, `validate`, `score`, `repair`, `harvest` (file lokal), `selfcheck`,
+`takedown --record`, `actions --add`, `actions --status`.
+
+`app/cli.py` menegakkan ini: `_may_touch_target()` menolak (exit 3) perintah
+berjaringan kecuali `GITHUB_ACTIONS`/`CI` ter-set. Override darurat
+`JUDOL_ALLOW_LOCAL_NET=1` tetap memunculkan peringatan.
 
