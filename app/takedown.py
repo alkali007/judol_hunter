@@ -116,19 +116,29 @@ def build_rails(workspace, seed: str) -> list[Rail]:
     return rails
 
 
-def _attachments(workspace) -> list[tuple[str, bytes, str, str]]:
+def _attachments(
+    workspace, *, max_bytes: int = 20 * 1024 * 1024, include_har: bool = False
+) -> list[tuple[str, bytes, str, str]]:
     items = [
         ("dossier.pdf", workspace.dossier_path, "application", "pdf"),
         ("screenshot.png", workspace.raw / "screenshot.png", "image", "png"),
         ("capture.har", workspace.raw / "capture.har", "application", "json"),
     ]
     out: list[tuple[str, bytes, str, str]] = []
+    total = 0
     for name, path, maintype, subtype in items:
+        if name == "capture.har" and not include_har:
+            continue  # usually ~10MB; too big for email — share via link instead
         try:
-            if path.exists():
-                out.append((name, path.read_bytes(), maintype, subtype))
+            if not path.exists():
+                continue
+            data = path.read_bytes()
         except Exception:
-            pass
+            continue
+        if total + len(data) > max_bytes:
+            continue
+        out.append((name, data, maintype, subtype))
+        total += len(data)
     return out
 
 
@@ -283,6 +293,9 @@ def build_all(workspace, seed: str, *, contact: str | None = None) -> Path:
             where = f"form → `form_{rail.rail}.md` ({rail.url})"
         idx.append(f"- [{rail.item_code}] {rail.target}: {where}")
     idx += [
+        "",
+        "> `.eml` melampirkan `dossier.pdf` + `screenshot.png`. `capture.har` tidak "
+        "dilampirkan (besar); unggah ke Drive dan sertakan tautan bila diminta.",
         "",
         "## Setelah submit (catat nomor)",
         "```",

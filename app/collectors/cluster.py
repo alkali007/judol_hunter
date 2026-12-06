@@ -18,7 +18,7 @@ from .util import unique_html
 
 
 def collect(ctx: CollectorContext) -> list[Evidence]:
-    from ..crawl.harvest import harvest_domains
+    from ..crawl.harvest import harvest_domains, is_denied_host
 
     browser = ctx.browser
     html = "\n".join(unique_html(ctx.pages.pages)) if ctx.pages else ""
@@ -39,7 +39,7 @@ def collect(ctx: CollectorContext) -> list[Evidence]:
     redirect_hosts: list[str] = []
     for hop in getattr(browser, "redirects", []) or []:
         host = urlparse(hop).hostname
-        if host:
+        if host and not is_denied_host(host):
             redirect_hosts.append(host.lower())
             op_regs.add(registrable(host))
 

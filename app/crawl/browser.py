@@ -50,6 +50,8 @@ class SiteCapture:
 
 
 _DEPOSIT_RE = re.compile(r"deposit|payment|bayar|topup|isi-saldo|pembayaran", re.I)
+_DEPOSIT_CLICK_RE = re.compile(r"deposit", re.I)
+_DEPOSIT_SKIP_RE = re.compile(r"faq|help|bantuan|artikel|cara|panduan", re.I)
 
 
 @dataclass
@@ -90,16 +92,36 @@ def _looks_cloudflare(title: str, html: str) -> bool:
 
 
 def _har_redirects(har_path: Path) -> list[str]:
+    """Main-document redirects only (ignores script/image sub-resource 3xx)."""
     try:
         data = json.loads(har_path.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return []
     urls: list[str] = []
     for entry in data.get("log", {}).get("entries", []):
-        loc = entry.get("response", {}).get("redirectURL")
-        if loc:
-            urls.append(loc)
+        location = entry.get("response", {}).get("redirectURL")
+        if not location:
+            continue
+        resource_type = entry.get("_resourceType")
+        mime = (entry.get("response", {}).get("content", {}) or {}).get(
+            "mimeType", ""
+        )
+        if resource_type is not None:
+            if resource_type != "document":
+                continue
+        elif not mime.startswith("text/html"):
+            continue
+        urls.append(location)
     return urls
+
+
+def _og_title(html: str) -> str:
+    match = re.search(
+        r"""<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)""",
+        html,
+        re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -226,6 +248,9 @@ def capture(
             title = page.title()
         except Exception:  # noqa: BLE001
             title = ""
+        og_title = _og_title(html)
+        if og_title:
+            title = og_title
         try:
             page.screenshot(path=str(screenshot_path), full_page=True)
         except Exception:  # noqa: BLE001
@@ -298,6 +323,7 @@ def capture_site(
     final_url = url
     pages: list[dict] = []
     deposit_shot: str | None = None
+    home_navs: list[str] = [url]
     used_channel = channel or "chromium"
 
     with sync_playwright() as pw:
@@ -367,6 +393,9 @@ def capture_site(
             title = page.title()
         except Exception:  # noqa: BLE001
             title = ""
+        og_title = _og_title(html)
+        if og_title:
+            title = og_title
         try:
             page.screenshot(path=str(screenshot_path), full_page=True)
         except Exception:  # noqa: BLE001
@@ -375,19 +404,48 @@ def capture_site(
         pages.append({"url": final_url, "html": html, "kind": "home"})
         if final_url != url:
             pages.append({"url": url, "html": html, "kind": "home"})
+        home_navs = list(navigations)
 
-        # 1) discover deposit links on the homepage
+        captured_deposit = False
+
+        # 1) click a "Deposit" menu/button on the homepage (usually opens a modal)
+        for role in ("button", "link"):
+            try:
+                page.get_by_role(role, name=_DEPOSIT_CLICK_RE).first.click(timeout=4000)
+                page.wait_for_timeout(1800)
+                pages.append(
+                    {"url": page.url, "html": page.content(), "kind": "deposit-modal"}
+                )
+                modal_shot = out / "deposit_modal.png"
+                try:
+                    page.screenshot(path=str(modal_shot), full_page=True)
+                    deposit_shot = str(modal_shot)
+                except Exception:  # noqa: BLE001
+                    pass
+                captured_deposit = True
+                break
+            except Exception:  # noqa: BLE001
+                continue
+
+        # return to homepage if the click navigated away
+        if page.url != final_url:
+            try:
+                page.goto(final_url, wait_until="domcontentloaded", timeout=nav_timeout_ms)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 2) navigate to deposit pages linked on the homepage (skip FAQ/help pages)
         dep_urls: list[str] = []
         for href in re.findall(r"""href\s*=\s*["']([^"'#]+)["']""", html, re.I):
-            if _DEPOSIT_RE.search(href):
-                absolute = urljoin(final_url, href)
-                if (
-                    urlparse(absolute).netloc == urlparse(final_url).netloc
-                    and absolute not in dep_urls
-                ):
-                    dep_urls.append(absolute)
+            if not _DEPOSIT_RE.search(href) or _DEPOSIT_SKIP_RE.search(href):
+                continue
+            absolute = urljoin(final_url, href)
+            if (
+                urlparse(absolute).netloc == urlparse(final_url).netloc
+                and absolute not in dep_urls
+            ):
+                dep_urls.append(absolute)
 
-        navigated_deposit = False
         for idx, dep in enumerate(dep_urls[:max_deposit_pages], start=1):
             try:
                 page.goto(dep, wait_until="domcontentloaded", timeout=nav_timeout_ms)
@@ -402,19 +460,19 @@ def capture_site(
                 nav_shot = out / f"deposit_{idx}.png"
                 try:
                     page.screenshot(path=str(nav_shot), full_page=True)
-                    if idx == 1:
+                    if not deposit_shot:
                         deposit_shot = str(nav_shot)
                 except Exception:  # noqa: BLE001
                     pass
-                navigated_deposit = True
+                captured_deposit = True
             except PlaywrightTimeout:
                 continue
 
-        # 2) fallback: click a "Deposit" link/button (opens a modal)
-        if not navigated_deposit:
+        # 3) last resort: click any element containing "Deposit"
+        if not captured_deposit:
             try:
-                page.get_by_role("link", name=_DEPOSIT_RE).first.click(timeout=6000)
-                page.wait_for_timeout(1800)
+                page.get_by_text(_DEPOSIT_CLICK_RE).first.click(timeout=5000)
+                page.wait_for_timeout(1500)
                 pages.append(
                     {"url": page.url, "html": page.content(), "kind": "deposit-modal"}
                 )
@@ -431,7 +489,7 @@ def capture_site(
         browser.close()
 
     server_redirects = _har_redirects(har_path)
-    redirects = _unique([url] + server_redirects + navigations + [final_url])
+    redirects = _unique([url] + server_redirects + home_navs + [final_url])
     challenge_seen = any(
         "cf_chl" in (hop or "") or "challenge-platform" in (hop or "")
         for hop in redirects

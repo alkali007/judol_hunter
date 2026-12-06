@@ -45,7 +45,8 @@ _DENY_EXACT = {
     "gstatic.com", "googletagmanager.com", "google-analytics.com",
     "doubleclick.net", "facebook.com", "facebook.net", "fbcdn.net",
     "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com",
-    "ytimg.com", "t.me", "telegram.org", "whatsapp.com", "wa.me",
+    "ytimg.com", "t.me", "telegram.org", "telegram.me", "whatsapp.com",
+    "wa.me", "tawk.to", "rawgit.com", "jsdelivr.net", "w3.or",
     "cloudflare.com", "cloudflareinsights.com", "ampproject.org",
     "googleusercontent.com", "ggpht.com", "microsoft.com", "apple.com",
 }
@@ -54,6 +55,8 @@ _DENY_SUFFIX = (
     ".googletagmanager.com", ".doubleclick.net", ".cloudflare.com",
     ".facebook.com", ".fbcdn.net", ".amazonaws.com", ".akamaihd.net",
     ".ampproject.org", ".gstatic.cn", ".mxpnl.com", ".cloudflareinsights.com",
+    ".tawk.to", ".rawgit.com", ".jsdelivr.net", ".whatsapp.com",
+    ".telegram.org", ".telegram.me",
 )
 
 # Payment / wallet infrastructure (useful for PAY_* leads, not the operator).
@@ -144,6 +147,10 @@ def _is_denied(host: str) -> bool:
     if host in _DENY_EXACT:
         return True
     return host.endswith(_DENY_SUFFIX)
+
+
+def is_denied_host(host: str) -> bool:
+    return _is_denied(host)
 
 
 def _host_of(url: str) -> str:
