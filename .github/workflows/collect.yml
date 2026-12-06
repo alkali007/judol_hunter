@@ -67,7 +67,7 @@ jobs:
       - name: Byte-compile
         run: python -m compileall -q app
 
-      - name: Selfcheck (reference example: validate + score)
+      - name: "Selfcheck (reference example: validate + score)"
         run: python -m app selfcheck
 
   collect:
